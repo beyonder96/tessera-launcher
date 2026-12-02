@@ -409,6 +409,11 @@ class MainActivity : ComponentActivity() {
         com.tessera.launcher.data.bridge.TesseraCoreBridgeClient.refreshSnapshot()
     }
 
+    override fun onDestroy() {
+        com.tessera.launcher.data.service.TesseraMediaService.setStandBySystemHeadsUpSuppressed(this, false)
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

@@ -11,8 +11,8 @@ android {
         applicationId = "com.tessera.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 75
-        versionName = "4.1.2"
+        versionCode = 76
+        versionName = "4.1.3"
     }
 
     signingConfigs {

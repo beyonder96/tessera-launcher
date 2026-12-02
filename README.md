@@ -61,7 +61,11 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.1.2](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.1.2)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.1.3](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.1.3)
+
+### 🆕 Novidades na v4.1.3
+- ✨ **Dashboard StandBy com Expansão Suave:** os cards (Clima, Agenda, Mídia e Bateria) se alternam expandindo lenta e suavemente para uma versão detalhada (sensação/umidade, próximo evento, controles e progresso de mídia, estado da bateria).
+- 🔕 **Sem Banners do Sistema no StandBy:** enquanto o modo StandBy está aberto, os banners (heads-up) de notificação do sistema são ocultados, mantendo o alerta próprio do Tessera. Requer a permissão "Acesso a Não Perturbe" (nova linha em Permissões); opção para desativar nas configurações rápidas do StandBy.
 
 ### 🆕 Novidades na v4.1.2
 - 🕰️ **StandBy Pro — Cores por Swipe Vertical & Indicadores Sincronizados:**

@@ -1,15 +1,22 @@
 package com.tessera.launcher
 
+import android.app.NotificationManager
+import android.os.Build
 import androidx.compose.ui.graphics.Color
+import com.tessera.launcher.data.service.computeStandByQuietPolicyValues
 import com.tessera.launcher.ui.components.DashboardCardKind
 import com.tessera.launcher.ui.components.StandByClockStyle
 import com.tessera.launcher.ui.components.StandByColorPreset
 import com.tessera.launcher.ui.components.StandByViewMode
+import com.tessera.launcher.ui.components.dashboardCardPortraitHeightDp
+import com.tessera.launcher.ui.components.dashboardCardWeight
+import com.tessera.launcher.ui.components.nextDashboardCardIndex
 import com.tessera.launcher.ui.components.resolvePastelClockPrimaryColor
 import com.tessera.launcher.ui.components.rotatedDashboardCards
 import com.tessera.launcher.ui.state.LauncherUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StandByProTest {
@@ -89,6 +96,63 @@ class StandByProTest {
             rotatedDashboardCards(3)
         )
         assertEquals(rotatedDashboardCards(0), rotatedDashboardCards(4))
+    }
+
+    @Test
+    fun testDashboardCardExpansionAlternationAndSmoothWeightConservation() {
+        assertEquals(1, nextDashboardCardIndex(0))
+        assertEquals(2, nextDashboardCardIndex(1))
+        assertEquals(3, nextDashboardCardIndex(2))
+        assertEquals(0, nextDashboardCardIndex(3))
+
+        // Endpoints
+        assertEquals(0.64f, dashboardCardWeight(0f), 0.0001f)
+        assertEquals(2.08f, dashboardCardWeight(1f), 0.0001f)
+        assertEquals(60f, dashboardCardPortraitHeightDp(0f), 0.0001f)
+        assertEquals(174f, dashboardCardPortraitHeightDp(1f), 0.0001f)
+
+        // During smooth transition from one card to another (t + (1 - t) = 1),
+        // total weight across all 4 cards remains constant at 4.00f
+        listOf(0f, 0.15f, 0.35f, 0.5f, 0.78f, 1f).forEach { t ->
+            val totalWeight = dashboardCardWeight(t) +
+                dashboardCardWeight(1f - t) +
+                dashboardCardWeight(0f) +
+                dashboardCardWeight(0f)
+            assertEquals(4.0f, totalWeight, 0.0001f)
+        }
+    }
+
+    @Test
+    fun testStandByQuietPeekPolicyCalculation() {
+        val existingCats = NotificationManager.Policy.PRIORITY_CATEGORY_MESSAGES or
+            NotificationManager.Policy.PRIORITY_CATEGORY_CONVERSATIONS or
+            NotificationManager.Policy.PRIORITY_CATEGORY_EVENTS or
+            NotificationManager.Policy.PRIORITY_CATEGORY_REMINDERS or
+            NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA
+
+        val result = computeStandByQuietPolicyValues(
+            existingPriorityCategories = existingCats,
+            existingCallSenders = NotificationManager.Policy.PRIORITY_SENDERS_CONTACTS,
+            existingSuppressedVisualEffects = 0,
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+
+        // Messages, conversations, events, and reminders must be intercepted so system peek is suppressed
+        assertEquals(0, result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_MESSAGES)
+        assertEquals(0, result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_CONVERSATIONS)
+        assertEquals(0, result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_EVENTS)
+        assertEquals(0, result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_REMINDERS)
+
+        // Alarms, calls, and existing media stay allowed
+        assertTrue((result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS) != 0)
+        assertTrue((result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_CALLS) != 0)
+        assertTrue((result.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA) != 0)
+
+        // Heads-up peek must be suppressed, while notification list remains intact
+        assertTrue((result.suppressedVisualEffects and NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK) != 0)
+        assertEquals(0, result.suppressedVisualEffects and NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST)
+        assertEquals(NotificationManager.Policy.CONVERSATION_SENDERS_NONE, result.priorityConversationSenders)
+        assertEquals(NotificationManager.Policy.PRIORITY_SENDERS_CONTACTS, result.priorityCallSenders)
     }
 
     @Test

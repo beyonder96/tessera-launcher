@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.tessera.launcher.data.service.TesseraMediaService
 import com.tessera.launcher.ui.components.AnimatedPermissionsProgressCard
 import com.tessera.launcher.ui.components.DefaultLauncherAnimatedCard
 import com.tessera.launcher.ui.components.RestrictedSettingsAnimatedCard
@@ -108,11 +110,15 @@ fun PermissionsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotificationPolicyAccess by remember {
+        mutableStateOf(TesseraMediaService.isNotificationPolicyAccessGranted(context))
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshAllPermissions(context)
+                hasNotificationPolicyAccess = TesseraMediaService.isNotificationPolicyAccessGranted(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -205,6 +211,7 @@ fun PermissionsScreen(
         uiState.hasContactsPermission,
         uiState.isDefaultLauncher,
         uiState.hasNotificationAccess,
+        hasNotificationPolicyAccess,
         uiState.hasAccessibilityService,
         uiState.hasUsageAccessPermission
     ) {
@@ -214,6 +221,7 @@ fun PermissionsScreen(
             uiState.hasContactsPermission,
             uiState.isDefaultLauncher,
             uiState.hasNotificationAccess,
+            hasNotificationPolicyAccess,
             uiState.hasAccessibilityService,
             uiState.hasUsageAccessPermission
         ).count { it }
@@ -284,7 +292,7 @@ fun PermissionsScreen(
             // Resumo Animado de Progresso
             AnimatedPermissionsProgressCard(
                 grantedCount = grantedCount,
-                totalCount = 7,
+                totalCount = 8,
                 accent = accent,
                 isLight = isLight
             )
@@ -534,6 +542,24 @@ fun PermissionsScreen(
                                     })
                                 } catch (_: Exception) {}
                             }
+                        },
+                        isLightMode = isLight,
+                        accentColor = accent,
+                        iconBoxBg = iconBoxBg,
+                        primaryTextColor = primaryTextColor,
+                        secondaryTextColor = secondaryTextColor
+                    )
+
+                    PermissionDivider(dividerColor)
+
+                    // 5. Acesso a Não Perturbe (Ocultar banners do sistema no StandBy)
+                    PermissionRow(
+                        icon = Icons.Outlined.NotificationsOff,
+                        title = "Acesso a Não Perturbe",
+                        subtitle = "Oculta banners de notificação do sistema enquanto o Modo StandBy estiver aberto",
+                        isChecked = hasNotificationPolicyAccess,
+                        onCheckedChange = {
+                            TesseraMediaService.openNotificationPolicyAccessSettings(context)
                         },
                         isLightMode = isLight,
                         accentColor = accent,

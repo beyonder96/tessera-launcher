@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Schedule
@@ -97,9 +98,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tessera.launcher.data.helper.CalendarEventInfo
 import com.tessera.launcher.data.model.AppNotificationItem
 import com.tessera.launcher.data.service.MediaPlaybackInfo
+import com.tessera.launcher.data.service.TesseraMediaService
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -201,6 +206,8 @@ fun PhotoStandByModal(
     weatherTemp: String? = null,
     weatherCondition: String? = null,
     weatherCity: String? = null,
+    weatherApparent: String? = null,
+    weatherHumidity: Int? = null,
     accentColor: Color = Color(0xFFFFA040),
     mediaPlayback: MediaPlaybackInfo? = null,
     recentNotifications: List<AppNotificationItem> = emptyList(),
@@ -259,8 +266,13 @@ fun PhotoStandByModal(
     // Painel discreto de Configurações / Histórico de Notificações (via engrenagem na tela Agenda)
     var isQuickSettingsOpen by remember { mutableStateOf(false) }
     var isNotificationHistoryOpen by remember { mutableStateOf(false) }
+    var hasNotificationPolicyAccess by remember {
+        mutableStateOf(TesseraMediaService.isNotificationPolicyAccessGranted(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(isOpen) {
+        hasNotificationPolicyAccess = TesseraMediaService.isNotificationPolicyAccessGranted(context)
         if (isOpen) {
             seenNotificationSignatures = recentNotifications.associate { it.key to notificationSignature(it) }
             initializedSnapshots = true
@@ -294,6 +306,37 @@ fun PhotoStandByModal(
             isFullscreenNotifRevealed = !isNotificationPrivacyEnabled
         } else if (fullscreenNotification != null && recentNotifications.none { it.key == fullscreenNotification?.key }) {
             fullscreenNotification = null
+        }
+    }
+
+    // Suprime os banners heads-up do sistema enquanto o StandBy está aberto e em primeiro plano
+    DisposableEffect(isOpen, lifecycleOwner) {
+        if (isOpen && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, true)
+        } else {
+            TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, false)
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    hasNotificationPolicyAccess = TesseraMediaService.isNotificationPolicyAccessGranted(context)
+                    if (isOpen) {
+                        TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, true)
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, false)
         }
     }
 
@@ -458,11 +501,17 @@ fun PhotoStandByModal(
                                 formattedTime = formattedTime,
                                 weatherTemp = weatherTemp,
                                 weatherCondition = weatherCondition,
+                                weatherCity = weatherCity,
+                                weatherApparent = weatherApparent,
+                                weatherHumidity = weatherHumidity,
                                 batteryPercentage = batteryPercentage,
                                 isCharging = isCharging,
                                 mediaPlayback = mediaPlayback,
                                 upcomingEvents = upcomingCalendarEvents,
                                 onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onSkipPrevious = onSkipPrevious,
+                                onSeekTo = onSeekTo,
                                 onOpenMusicApp = onOpenMusicApp,
                                 onOpenCalendarApp = onOpenCalendarApp,
                                 isActive = pagerState.currentPage == StandByViewMode.DASHBOARD.ordinal
@@ -567,6 +616,7 @@ fun PhotoStandByModal(
                         isPrivacyHidden = isNotificationPrivacyEnabled && !isFullscreenNotifRevealed,
                         onReveal = { isFullscreenNotifRevealed = true },
                         onOpen = {
+                            TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, false)
                             onNotificationClick(notif)
                             fullscreenNotification = null
                         },
@@ -602,9 +652,14 @@ fun PhotoStandByModal(
                         activeColorPreset = activeColorPreset,
                         themeColor = themeColor,
                         isPrivacyEnabled = isNotificationPrivacyEnabled,
+                        hasNotificationPolicyAccess = hasNotificationPolicyAccess,
                         notificationCount = recentNotifications.count { !it.isOngoing },
                         onCycleColorPreset = { onSelectColorPreset(activeColorPreset.next().key) },
                         onTogglePrivacy = { onToggleNotificationPrivacy(!isNotificationPrivacyEnabled) },
+                        onOpenNotificationPolicySettings = {
+                            isQuickSettingsOpen = false
+                            TesseraMediaService.openNotificationPolicyAccessSettings(context)
+                        },
                         onOpenNotifications = {
                             isQuickSettingsOpen = false
                             isNotificationHistoryOpen = true
@@ -647,6 +702,7 @@ fun PhotoStandByModal(
                         isPrivacyEnabled = isNotificationPrivacyEnabled,
                         onTogglePrivacy = { onToggleNotificationPrivacy(!isNotificationPrivacyEnabled) },
                         onNotificationClick = {
+                            TesseraMediaService.setStandBySystemHeadsUpSuppressed(context, false)
                             onNotificationClick(it)
                             isNotificationHistoryOpen = false
                         },
@@ -965,9 +1021,11 @@ private fun StandByQuickSettingsDialog(
     activeColorPreset: StandByColorPreset,
     themeColor: Color,
     isPrivacyEnabled: Boolean,
+    hasNotificationPolicyAccess: Boolean,
     notificationCount: Int,
     onCycleColorPreset: () -> Unit,
     onTogglePrivacy: () -> Unit,
+    onOpenNotificationPolicySettings: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenCalendar: () -> Unit,
     onExitStandBy: () -> Unit,
@@ -986,7 +1044,9 @@ private fun StandByQuickSettingsDialog(
             )
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -1028,6 +1088,18 @@ private fun StandByQuickSettingsDialog(
                 subtitle = if (isPrivacyEnabled) "Ocultar conteúdo até tocar" else "Mostrar mensagem completa em tela cheia",
                 tint = if (isPrivacyEnabled) themeColor else Color.White,
                 onClick = onTogglePrivacy
+            )
+
+            StandByQuickSettingRow(
+                icon = Icons.Outlined.NotificationsOff,
+                title = "Ocultar banners do sistema",
+                subtitle = if (hasNotificationPolicyAccess) {
+                    "Ativo no StandBy (Não Perturbe autorizado)"
+                } else {
+                    "Autorize Não Perturbe para bloquear pop-ups do Android"
+                },
+                tint = if (hasNotificationPolicyAccess) Color(0xFF34D399) else Color(0xFFFFB040),
+                onClick = onOpenNotificationPolicySettings
             )
 
             StandByQuickSettingRow(
