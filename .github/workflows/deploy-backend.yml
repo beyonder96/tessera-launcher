@@ -1,0 +1,81 @@
+name: Deploy Backend (Cloudflare D1 & Worker)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Migrate D1 & Deploy tessera-pay
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check Worker
+        run: node --check src/index.js
+
+      - name: Verify Cloudflare API Token
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Secret CLOUDFLARE_API_TOKEN não configurado em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Apply D1 schema (tessera-licenses-db)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "${CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
+          fi
+          npx --yes wrangler d1 execute tessera-licenses-db --remote --file=schema.sql
+
+      - name: Sync GOOGLE_WEB_CLIENT_ID secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TESSERA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TESSERA_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          if [ -n "${CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
+          fi
+          if [ -n "${TESSERA_GOOGLE_WEB_CLIENT_ID:-}" ]; then
+            printf '%s' "$TESSERA_GOOGLE_WEB_CLIENT_ID" | npx --yes wrangler secret put GOOGLE_WEB_CLIENT_ID
+          else
+            echo "::warning::TESSERA_GOOGLE_WEB_CLIENT_ID vazio; mantendo secret atual no Worker."
+          fi
+
+      - name: Deploy Cloudflare Worker (tessera-pay)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "${CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
+          fi
+          npx --yes wrangler deploy
