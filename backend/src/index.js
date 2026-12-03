@@ -716,6 +716,214 @@ async function handleVerifyRestoreOtp(request, env) {
   });
 }
 
+// Cache em memória de chaves públicas JWKS do Google (RS256)
+const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+const GOOGLE_JWKS_TTL_MS = 60 * 60 * 1000;
+let cachedGoogleJwks = { keys: [], fetchedAt: 0 };
+
+function base64UrlToUint8Array(b64url) {
+  const padded = String(b64url || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(String(b64url || "").length / 4) * 4, "=");
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function parseJwtParts(token) {
+  const parts = String(token || "").trim().split(".");
+  if (parts.length !== 3) {
+    throw new Error("ID token do Google em formato inválido.");
+  }
+  const decoder = new TextDecoder();
+  const header = JSON.parse(decoder.decode(base64UrlToUint8Array(parts[0])));
+  const payload = JSON.parse(decoder.decode(base64UrlToUint8Array(parts[1])));
+  const signature = base64UrlToUint8Array(parts[2]);
+  const signingInput = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+  return { header, payload, signature, signingInput };
+}
+
+async function fetchGoogleJwks(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleJwks.keys.length > 0 && now - cachedGoogleJwks.fetchedAt < GOOGLE_JWKS_TTL_MS) {
+    return cachedGoogleJwks.keys;
+  }
+  const res = await fetch(GOOGLE_JWKS_URL, { headers: { Accept: "application/json" } });
+  if (!res.ok) {
+    throw new Error(`Falha ao obter chaves públicas do Google (${res.status}).`);
+  }
+  const data = await res.json();
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  if (keys.length === 0) {
+    throw new Error("Conjunto de chaves públicas do Google vazio.");
+  }
+  cachedGoogleJwks = { keys, fetchedAt: now };
+  return keys;
+}
+
+function validateGoogleClaims(payload, expectedClientId) {
+  if (!expectedClientId) {
+    throw new Error("GOOGLE_WEB_CLIENT_ID não configurado no Worker.");
+  }
+  const validIss = payload?.iss === "https://accounts.google.com" || payload?.iss === "accounts.google.com";
+  if (!validIss) {
+    throw new Error("Emissor do token Google inválido.");
+  }
+  const audMatch = Array.isArray(payload?.aud)
+    ? payload.aud.includes(expectedClientId)
+    : payload?.aud === expectedClientId;
+  if (!audMatch) {
+    throw new Error("Audience (Client ID) do token Google não corresponde ao app.");
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload?.exp || Number(payload.exp) <= nowSec - 30) {
+    throw new Error("Sessão do Google expirada. Tente novamente.");
+  }
+  const email = normalizeEmail(payload?.email);
+  if (!isValidEmail(email) || payload?.email_verified !== true) {
+    throw new Error("Conta Google sem e-mail verificado.");
+  }
+  if (!payload?.sub) {
+    throw new Error("Identificador da conta Google ausente.");
+  }
+  return {
+    sub: String(payload.sub),
+    email,
+    displayName: String(payload.name || payload.given_name || "").trim(),
+    givenName: String(payload.given_name || "").trim(),
+    avatarUrl: payload.picture ? String(payload.picture).trim() : null
+  };
+}
+
+async function verifyGoogleIdToken(idToken, expectedClientId) {
+  const { header, payload, signature, signingInput } = parseJwtParts(idToken);
+  if (header?.alg !== "RS256" || !header?.kid) {
+    throw new Error("Algoritmo ou kid do token Google inválido.");
+  }
+
+  let keys = await fetchGoogleJwks(false);
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    keys = await fetchGoogleJwks(true);
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) {
+    throw new Error("Chave pública do Google não encontrada para validar o login.");
+  }
+
+  const cryptoKey = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: { name: "SHA-256" } },
+    false,
+    ["verify"]
+  );
+  const ok = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    cryptoKey,
+    signature,
+    signingInput
+  );
+  if (!ok) {
+    throw new Error("Assinatura do token Google inválida.");
+  }
+
+  return validateGoogleClaims(payload, expectedClientId);
+}
+
+async function handleGoogleAuth(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Corpo JSON inválido." }, 400);
+  }
+
+  const idToken = String(body?.idToken || "").trim();
+  if (!idToken) {
+    return jsonResponse({ error: "Token de identidade do Google ausente." }, 400);
+  }
+
+  const expectedClientId = String(env.GOOGLE_WEB_CLIENT_ID || "").trim();
+  let googleUser;
+  try {
+    googleUser = await verifyGoogleIdToken(idToken, expectedClientId);
+  } catch (err) {
+    return jsonResponse({ error: err?.message || "Não foi possível validar o login com Google." }, 401);
+  }
+
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO users (google_sub, email, display_name, avatar_url, created_at, last_login_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(google_sub) DO UPDATE SET
+       email = excluded.email,
+       display_name = excluded.display_name,
+       avatar_url = excluded.avatar_url,
+       last_login_at = excluded.last_login_at`
+  ).bind(
+    googleUser.sub,
+    googleUser.email,
+    googleUser.displayName,
+    googleUser.avatarUrl,
+    now,
+    now
+  ).run();
+
+  const row = await env.DB.prepare(
+    `SELECT * FROM licenses
+     WHERE LOWER(email) = LOWER(?)
+       AND status = 'approved'
+       AND (expires_at IS NULL OR expires_at > ?)
+     ORDER BY activated_at DESC
+     LIMIT 1`
+  ).bind(googleUser.email, now).first();
+
+  if (!row) {
+    return jsonResponse({
+      authenticated: true,
+      status: "authenticated_trial",
+      isProActive: false,
+      user: googleUser,
+      message: "Conta Google conectada. Avaliação Pro de 72h disponível."
+    });
+  }
+
+  let token = row.license_token;
+  if (env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
+    token = await signLicenseTokenEcdsa(
+      {
+        paymentId: row.payment_id,
+        email: row.email,
+        planId: row.plan_id,
+        activatedAt: row.activated_at || now,
+        expiresAt: row.expires_at || null
+      },
+      env.LICENSE_PRIVATE_KEY_PKCS8_PEM
+    );
+    await env.DB.prepare("UPDATE licenses SET license_token = ?, updated_at = ? WHERE payment_id = ?")
+      .bind(token, now, row.payment_id)
+      .run();
+  }
+
+  return jsonResponse({
+    authenticated: true,
+    status: "approved",
+    isProActive: true,
+    activePlanId: row.plan_id,
+    licensedEmail: row.email,
+    licenseToken: token,
+    activatedAt: row.activated_at || 0,
+    expiresAt: row.expires_at || 0,
+    user: googleUser,
+    message: "Conta Google conectada e assinatura Pro restaurada!"
+  });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -726,6 +934,10 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/plans") {
       return jsonResponse({ plans: Object.values(PLANS) });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/google") {
+      return handleGoogleAuth(request, env);
     }
 
     if (request.method === "POST" && url.pathname === "/api/checkout/create") {

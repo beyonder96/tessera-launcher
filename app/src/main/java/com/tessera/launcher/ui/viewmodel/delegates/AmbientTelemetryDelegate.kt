@@ -52,6 +52,17 @@ class AmbientTelemetryDelegate(
         }
     }
 
+    fun refreshRamOnce(
+        scope: CoroutineScope,
+        onRamUpdated: (RamInfo) -> Unit
+    ) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runSuspendCatching {
+                onRamUpdated(systemInfoHelper.getRamInfo())
+            }
+        }
+    }
+
     fun stopRamObservation() {
         ramJob?.cancel()
         ramJob = null

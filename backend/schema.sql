@@ -26,3 +26,16 @@ CREATE TABLE IF NOT EXISTS restore_otp_codes (
     attempts INTEGER NOT NULL DEFAULT 0,
     requested_at INTEGER NOT NULL
 );
+
+-- Usuários autenticados via Entrar com o Google (Credential Manager / OIDC RS256)
+CREATE TABLE IF NOT EXISTS users (
+    google_sub TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    display_name TEXT,
+    avatar_url TEXT,
+    created_at INTEGER NOT NULL,
+    last_login_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email
+    ON users (email);

@@ -140,7 +140,7 @@ data class LauncherUiState(
     val defaultMusicApp: String? = null,
     val defaultCalendarApp: String? = null,
     val photoWidgetUri: String? = null,
-    val isPhotoWidgetEnabled: Boolean = true,
+    val isPhotoWidgetEnabled: Boolean = false,
     val isPhotoStandByOpen: Boolean = false,
     val isPhotoStandByOnChargeEnabled: Boolean = false,
     val standByViewMode: String = "CLOCK_TALL",
@@ -185,7 +185,7 @@ data class LauncherUiState(
     val isHoldEnabled: Boolean = false,
     val holdAction: String = "launcher_settings",
     val isSwipeDownEnabled: Boolean = true,
-    val swipeDownAction: String = "notifications",
+    val swipeDownAction: String = "open_keyboard",
     val isSwipeUpEnabled: Boolean = true,
     val swipeUpAction: String = "open_keyboard",
     val isSwipeLeftEnabled: Boolean = false,
@@ -195,9 +195,9 @@ data class LauncherUiState(
 
     // Gestos com Dois Dedos
     val isSwipeDownTwoFingersEnabled: Boolean = true,
-    val swipeDownTwoFingersAction: String = "quick_settings",
+    val swipeDownTwoFingersAction: String = "standby_mode",
     val isSwipeUpTwoFingersEnabled: Boolean = true,
-    val swipeUpTwoFingersAction: String = "notifications",
+    val swipeUpTwoFingersAction: String = "toggle_torch",
     val isPinchInEnabled: Boolean = true,
     val pinchInAction: String = "launcher_settings",
     val isPinchOutEnabled: Boolean = true,
@@ -315,7 +315,7 @@ data class LauncherUiState(
     val aiSearchError: String? = null,
 
     // Fase 1: Relógio da Home, Accent Color e Biometria
-    val homeClockStyle: String = "MINIMAL",
+    val homeClockStyle: String = "CUPERTINO_MINIMAL",
     val accentColorName: String = "MONOCHROME",
     val isBiometricUnlockEnabled: Boolean = true,
 
@@ -359,6 +359,13 @@ data class LauncherUiState(
     val isSafeModeRecoveryOpen: Boolean = false,
     val lastCrashSummary: String? = null,
     val isFirstGestureHintDismissed: Boolean = false,
+    val hasDeviceAdminLock: Boolean = false,
+    val isLockGestureSetupDialogOpen: Boolean = false,
+    val notificationGesturePromptAction: String? = null,
+    val googleAccountEmail: String? = null,
+    val googleAccountName: String? = null,
+    val isGoogleAuthLoading: Boolean = false,
+    val googleAuthFeedback: String? = null,
     val matchingSettings: List<com.tessera.launcher.ui.components.SettingIndexItem> = emptyList()
 ) {
     val effectiveThemeMode: String

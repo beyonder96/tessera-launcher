@@ -268,6 +268,7 @@ fun SettingsScreen(
                 uiState = uiState,
                 onBack = { viewModel.navigateBackSettings() },
                 onPickWallpaper = onPickWallpaper,
+                onPickPhoto = onPickPhoto,
                 modifier = modifier
             )
             return

@@ -1,7 +1,7 @@
 package com.tessera.launcher.data.helper
 
 import android.app.AppOpsManager
-import android.app.usage.UsageStats
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -77,30 +77,72 @@ class ScreenTimeHelper(private val context: Context) {
             }
             val startTime = calendar.timeInMillis
             val endTime = System.currentTimeMillis()
-
-            val stats = usageStatsManager.queryUsageStats(
-                UsageStatsManager.INTERVAL_DAILY,
-                startTime,
-                endTime
-            ) ?: emptyList()
-
-            val pm = context.packageManager
             val ownPackage = context.packageName
 
-            // Agrupa tempo por pacote (alguns aparelhos retornam múltiplos registros fragmentados)
-            val aggregated = mutableMapOf<String, Long>()
-            for (stat in stats) {
-                val pkg = stat.packageName
-                // Ignora o launcher atual, serviços de sistema puros e pacotes sem tempo
-                if (pkg == ownPackage || pkg.startsWith("android") || pkg.startsWith("com.android.systemui")) {
-                    continue
-                }
-                val current = aggregated.getOrDefault(pkg, 0L)
-                aggregated[pkg] = current + stat.totalTimeInForeground
+            fun isIgnoredPackage(pkg: String): Boolean {
+                return pkg == ownPackage || pkg == "android" || pkg.startsWith("com.android.systemui")
             }
 
-            // Filtra apps com mais de 30 segundos de uso
-            val filtered = aggregated.filter { it.value > 30_000L }
+            // 1. Cálculo preciso via UsageEvents (igual ao Bem-Estar Digital, evitando acúmulo de dias anteriores)
+            val aggregated = mutableMapOf<String, Long>()
+            val activeStarts = mutableMapOf<String, Long>()
+            val usageEvents = usageStatsManager.queryEvents(startTime, endTime)
+            val event = UsageEvents.Event()
+
+            while (usageEvents != null && usageEvents.hasNextEvent()) {
+                usageEvents.getNextEvent(event)
+                val pkg = event.packageName ?: continue
+                if (isIgnoredPackage(pkg)) continue
+
+                @Suppress("DEPRECATION")
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED,
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                        if (!activeStarts.containsKey(pkg)) {
+                            activeStarts[pkg] = event.timeStamp.coerceAtLeast(startTime)
+                        }
+                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.MOVE_TO_BACKGROUND,
+                    UsageEvents.Event.ACTIVITY_STOPPED -> {
+                        val startedAt = activeStarts.remove(pkg)
+                        if (startedAt != null && event.timeStamp > startedAt) {
+                            aggregated[pkg] = (aggregated[pkg] ?: 0L) + (event.timeStamp - startedAt)
+                        }
+                    }
+                }
+            }
+            // Fecha qualquer sessão ainda em primeiro plano no instante atual
+            activeStarts.forEach { (pkg, startedAt) ->
+                if (endTime > startedAt) {
+                    aggregated[pkg] = (aggregated[pkg] ?: 0L) + (endTime - startedAt)
+                }
+            }
+
+            // 2. Fallback para aparelhos/OEMs que suprimem UsageEvents recentes
+            if (aggregated.isEmpty()) {
+                val stats = usageStatsManager.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY,
+                    startTime,
+                    endTime
+                ) ?: emptyList()
+
+                val maxDayElapsed = (endTime - startTime).coerceAtLeast(0L)
+                for (stat in stats) {
+                    val pkg = stat.packageName ?: continue
+                    if (isIgnoredPackage(pkg)) continue
+                    if (stat.lastTimeStamp < startTime) continue
+                    val clamped = stat.totalTimeInForeground.coerceIn(0L, maxDayElapsed)
+                    if (clamped > 0L) {
+                        aggregated[pkg] = maxOf(aggregated[pkg] ?: 0L, clamped)
+                    }
+                }
+            }
+
+            val pm = context.packageManager
+
+            // Filtra apps com pelo menos 15 segundos de uso hoje
+            val filtered = aggregated.filter { it.value >= 15_000L }
             val totalTime = filtered.values.sum()
 
             val topStats = filtered.entries

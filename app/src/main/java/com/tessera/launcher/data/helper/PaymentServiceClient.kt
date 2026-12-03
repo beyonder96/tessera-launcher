@@ -2,6 +2,8 @@ package com.tessera.launcher.data.helper
 
 import com.tessera.launcher.data.model.CheckoutSession
 import com.tessera.launcher.data.model.DEFAULT_PRO_PLANS
+import com.tessera.launcher.data.model.GoogleAuthResult
+import com.tessera.launcher.data.model.GoogleUserProfile
 import com.tessera.launcher.data.model.LicenseInfo
 import com.tessera.launcher.data.model.PaymentStatusResult
 import com.tessera.launcher.data.model.PlanOption
@@ -121,6 +123,50 @@ class PaymentServiceClient(
             )
         }
 
+        internal fun parseGoogleAuthResponse(jsonStr: String): GoogleAuthResult {
+            val root = SimpleJson.parse(jsonStr) as? Map<*, *>
+                ?: throw IllegalArgumentException("Resposta JSON inválida do servidor.")
+            val errorMsg = root.str("error")
+            if (!errorMsg.isNullOrBlank()) {
+                throw IllegalStateException(errorMsg)
+            }
+
+            val userMap = root["user"] as? Map<*, *>
+                ?: throw IllegalStateException("Perfil Google ausente na resposta do servidor.")
+            val sub = userMap.str("sub")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Identificador Google ausente.")
+            val email = userMap.str("email")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("E-mail Google ausente.")
+
+            val user = GoogleUserProfile(
+                sub = sub,
+                email = email,
+                displayName = userMap.str("displayName")?.takeIf { it.isNotBlank() },
+                givenName = userMap.str("givenName")?.takeIf { it.isNotBlank() },
+                avatarUrl = userMap.str("avatarUrl")?.takeIf { it.isNotBlank() }
+            )
+
+            val isProActive = root["isProActive"] as? Boolean ?: false
+            val license = if (isProActive) {
+                LicenseInfo(
+                    isProActive = true,
+                    activePlanId = root.str("activePlanId"),
+                    licensedEmail = root.str("licensedEmail") ?: email,
+                    licenseToken = root.str("licenseToken"),
+                    activatedAt = root.numLong("activatedAt") ?: 0L,
+                    expiresAt = root.numLong("expiresAt") ?: 0L
+                )
+            } else {
+                null
+            }
+
+            return GoogleAuthResult(
+                user = user,
+                licenseInfo = license,
+                message = root.str("message")
+            )
+        }
+
         private fun escapeJson(value: String): String = buildString(value.length) {
             for (ch in value) {
                 when (ch) {
@@ -236,6 +282,19 @@ class PaymentServiceClient(
                 licenseInfo = null,
                 message = "$msg Digite seu e-mail seguido do código (ex: ${parts[0].lowercase()} 123456)."
             )
+        }
+    }
+
+    suspend fun authenticateWithGoogle(idToken: String): Result<GoogleAuthResult> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured(cleanBaseUrl)) {
+            return@withContext Result.failure(
+                IllegalStateException("Backend de contas ainda não configurado.")
+            )
+        }
+        runSuspendSafe {
+            val payload = "{\"idToken\":\"${escapeJson(idToken.trim())}\"}"
+            val responseBody = executePost("$cleanBaseUrl/api/auth/google", payload)
+            parseGoogleAuthResponse(responseBody)
         }
     }
 

@@ -145,5 +145,7 @@ class SystemInfoHelper(private val context: Context) {
     }.distinctUntilChanged { old, new ->
         old.usedPercentage == new.usedPercentage &&
             kotlin.math.abs(old.usedGb - new.usedGb) < 0.05f
+    }.let { flow ->
+        kotlinx.coroutines.flow.flowOn(flow, kotlinx.coroutines.Dispatchers.IO)
     }
 }

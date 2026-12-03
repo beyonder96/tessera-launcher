@@ -105,6 +105,7 @@ fun CustomizationScreen(
     uiState: LauncherUiState,
     onBack: () -> Unit,
     onPickWallpaper: () -> Unit = {},
+    onPickPhoto: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -985,12 +986,13 @@ fun CustomizationScreen(
                     CustomSettingsRow(
                         icon = Icons.Outlined.AccessTime,
                         title = "Relógio da Tela Inicial",
-                        subtitle = when (uiState.homeClockStyle) {
+                        subtitle = when (uiState.homeClockStyle.uppercase()) {
+                            "NONE" -> "Nenhum (Área Limpa)"
                             "NOTHING_DOT" -> "Nothing Dot-Matrix"
-                            "STACKED_BOLD" -> "Stacked Bold"
-                            "OVERSIZED_THIN" -> "Oversized Thin"
-                            "CLEAN_MINIMAL" -> "Clean Minimal"
-                            else -> "Nenhum (Área Limpa)"
+                            "EDITORIAL_ELEGANCE", "STACKED_BOLD" -> "Editorial Elegance"
+                            "INLINE_GLANCE", "OVERSIZED_THIN" -> "Inline Glance"
+                            "CUPERTINO_MINIMAL", "CLEAN_MINIMAL", "MINIMAL" -> "Cupertino Minimal"
+                            else -> "Cupertino Minimal"
                         },
                         onClick = { viewModel.requirePro("Relógios Editoriais") { openModal = "clock_style" } },
                         isLight = isLight,
@@ -1208,6 +1210,83 @@ fun CustomizationScreen(
                                 uncheckedBorderColor = Color.Transparent
                             )
                         )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // CARD WIDGET DE FOTO: Moldura opcional na Tela Inicial (desativada por padrão)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Widget de Foto na Tela Inicial",
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp
+                                ),
+                                color = textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Adiciona uma moldura minimalista de foto na Home (opcional)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                color = textSecondary
+                            )
+                        }
+
+                        Switch(
+                            checked = uiState.isPhotoWidgetEnabled,
+                            onCheckedChange = { isChecked ->
+                                viewModel.setPhotoWidgetEnabled(isChecked)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = if (isLight) Color(0xFFF7F4EB) else Color.Black,
+                                checkedTrackColor = uiState.activeAccentColor,
+                                uncheckedThumbColor = if (isLight) Color(0xFFA8A29E) else textSecondary,
+                                uncheckedTrackColor = if (isLight) Color(0xFFDDD8CB) else Color(0xFF222228),
+                                uncheckedBorderColor = Color.Transparent
+                            )
+                        )
+                    }
+
+                    if (uiState.isPhotoWidgetEnabled) {
+                        CustomDivider(isLight = isLight)
+
+                        CustomSettingsRow(
+                            icon = Icons.Outlined.AddPhotoAlternate,
+                            title = if (uiState.photoWidgetUri != null) "Trocar foto da moldura" else "Escolher foto para a Home",
+                            subtitle = if (uiState.photoWidgetUri != null) "Foto salva • toque para alterar" else "Selecionar imagem da galeria",
+                            onClick = onPickPhoto,
+                            isLight = isLight
+                        )
+
+                        if (uiState.photoWidgetUri != null) {
+                            CustomDivider(isLight = isLight)
+
+                            CustomSettingsRow(
+                                icon = Icons.Outlined.Delete,
+                                title = "Remover foto selecionada",
+                                subtitle = "Limpa a imagem da moldura mantendo o widget ativo",
+                                onClick = {
+                                    viewModel.clearPhotoWidget(context)
+                                    Toast.makeText(context, "Foto da moldura removida.", Toast.LENGTH_SHORT).show()
+                                },
+                                isLight = isLight
+                            )
+                        }
                     }
                 }
             }

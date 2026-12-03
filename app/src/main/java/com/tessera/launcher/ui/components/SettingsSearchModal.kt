@@ -160,6 +160,15 @@ object SettingsCatalog {
             keywords = listOf("relogio", "clock", "flip clock", "mecanico", "horas", "data", "hora", "editorial", "estilo do relogio")
         ),
         SettingIndexItem(
+            id = "custom_photo_widget",
+            title = "Widget de Foto na Tela Inicial",
+            description = "Ativar ou ocultar a moldura opcional de foto na tela inicial (desativada por padrão).",
+            sectionName = "Personalização",
+            targetSubScreen = SettingsSubScreen.CUSTOMIZATION,
+            icon = Icons.Outlined.Palette,
+            keywords = listOf("foto", "widget de foto", "moldura", "retrato", "porta retrato", "imagem home", "photo widget")
+        ),
+        SettingIndexItem(
             id = "custom_liquid_glass",
             title = "Efeito Vidro Líquido (Liquid Glass)",
             description = "Ativar bordas especulares com física óptica e acabamento de vidro na interface.",

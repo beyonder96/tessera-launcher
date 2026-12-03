@@ -176,6 +176,11 @@ class LauncherPreferences(context: Context) {
         private const val KEY_PRO_ACTIVATED_AT = "pro_activated_at"
         private const val KEY_PRO_EXPIRES_AT = "pro_expires_at"
 
+        // Conta Google conectada (Credential Manager)
+        private const val KEY_GOOGLE_SUB = "google_account_sub"
+        private const val KEY_GOOGLE_EMAIL = "google_account_email"
+        private const val KEY_GOOGLE_NAME = "google_account_name"
+
         private val BACKUP_EXCLUDED_KEYS = setOf(
             "groq_api_key",
             KEY_GEMINI_API_KEY,
@@ -187,7 +192,8 @@ class LauncherPreferences(context: Context) {
             KEY_HOSTED_WIDGET_IDS,
             KEY_CUSTOM_WALLPAPER_PATH,
             KEY_CUSTOM_FONT_PATH,
-            KEY_PRO_LICENSE_TOKEN
+            KEY_PRO_LICENSE_TOKEN,
+            KEY_GOOGLE_SUB
         )
 
     }
@@ -201,7 +207,7 @@ class LauncherPreferences(context: Context) {
     }
 
     fun isPhotoWidgetEnabled(): Boolean {
-        return prefs.getBoolean(KEY_PHOTO_WIDGET_ENABLED, true)
+        return prefs.getBoolean(KEY_PHOTO_WIDGET_ENABLED, false)
     }
 
     fun setPhotoWidgetEnabled(enabled: Boolean) {
@@ -392,7 +398,7 @@ class LauncherPreferences(context: Context) {
     fun isSwipeDownEnabled(): Boolean = prefs.getBoolean(KEY_GESTURE_SWIPE_DOWN_ENABLED, true)
     fun setSwipeDownEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_GESTURE_SWIPE_DOWN_ENABLED, enabled).apply()
 
-    fun getSwipeDownAction(): String = prefs.getString(KEY_GESTURE_SWIPE_DOWN_ACTION, "notifications") ?: "notifications"
+    fun getSwipeDownAction(): String = prefs.getString(KEY_GESTURE_SWIPE_DOWN_ACTION, "open_keyboard") ?: "open_keyboard"
     fun setSwipeDownAction(action: String) = prefs.edit().putString(KEY_GESTURE_SWIPE_DOWN_ACTION, action).apply()
 
     fun isSwipeUpEnabled(): Boolean = prefs.getBoolean(KEY_GESTURE_SWIPE_UP_ENABLED, true)
@@ -417,13 +423,13 @@ class LauncherPreferences(context: Context) {
     fun isSwipeDownTwoFingersEnabled(): Boolean = prefs.getBoolean(KEY_GESTURE_SWIPE_DOWN_TWO_FINGERS_ENABLED, true)
     fun setSwipeDownTwoFingersEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_GESTURE_SWIPE_DOWN_TWO_FINGERS_ENABLED, enabled).apply()
 
-    fun getSwipeDownTwoFingersAction(): String = prefs.getString(KEY_GESTURE_SWIPE_DOWN_TWO_FINGERS_ACTION, "quick_settings") ?: "quick_settings"
+    fun getSwipeDownTwoFingersAction(): String = prefs.getString(KEY_GESTURE_SWIPE_DOWN_TWO_FINGERS_ACTION, "standby_mode") ?: "standby_mode"
     fun setSwipeDownTwoFingersAction(action: String) = prefs.edit().putString(KEY_GESTURE_SWIPE_DOWN_TWO_FINGERS_ACTION, action).apply()
 
     fun isSwipeUpTwoFingersEnabled(): Boolean = prefs.getBoolean(KEY_GESTURE_SWIPE_UP_TWO_FINGERS_ENABLED, true)
     fun setSwipeUpTwoFingersEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_GESTURE_SWIPE_UP_TWO_FINGERS_ENABLED, enabled).apply()
 
-    fun getSwipeUpTwoFingersAction(): String = prefs.getString(KEY_GESTURE_SWIPE_UP_TWO_FINGERS_ACTION, "notifications") ?: "notifications"
+    fun getSwipeUpTwoFingersAction(): String = prefs.getString(KEY_GESTURE_SWIPE_UP_TWO_FINGERS_ACTION, "toggle_torch") ?: "toggle_torch"
     fun setSwipeUpTwoFingersAction(action: String) = prefs.edit().putString(KEY_GESTURE_SWIPE_UP_TWO_FINGERS_ACTION, action).apply()
 
     fun isPinchInEnabled(): Boolean = prefs.getBoolean(KEY_GESTURE_PINCH_IN_ENABLED, true)
@@ -846,7 +852,7 @@ class LauncherPreferences(context: Context) {
     }
 
     fun getHomeClockStyle(): String {
-        return prefs.getString(KEY_HOME_CLOCK_STYLE, "MINIMAL") ?: "MINIMAL"
+        return prefs.getString(KEY_HOME_CLOCK_STYLE, "CUPERTINO_MINIMAL") ?: "CUPERTINO_MINIMAL"
     }
 
     fun setHomeClockStyle(style: String) {
@@ -1033,6 +1039,20 @@ class LauncherPreferences(context: Context) {
             KEY_PRO_ACTIVATED_AT,
             KEY_PRO_EXPIRES_AT
         )
+    }
+
+    fun getGoogleAccountSub(): String? = secureVault.getEncryptedString(KEY_GOOGLE_SUB)
+    fun getGoogleAccountEmail(): String? = secureVault.getEncryptedString(KEY_GOOGLE_EMAIL)
+    fun getGoogleAccountName(): String? = secureVault.getEncryptedString(KEY_GOOGLE_NAME)
+
+    fun saveGoogleAccount(sub: String, email: String, name: String?) {
+        secureVault.putEncryptedString(KEY_GOOGLE_SUB, sub)
+        secureVault.putEncryptedString(KEY_GOOGLE_EMAIL, email.trim().lowercase())
+        secureVault.putEncryptedString(KEY_GOOGLE_NAME, name?.trim()?.takeIf { it.isNotBlank() })
+    }
+
+    fun clearGoogleAccount() {
+        secureVault.removeKeys(KEY_GOOGLE_SUB, KEY_GOOGLE_EMAIL, KEY_GOOGLE_NAME)
     }
 }
 

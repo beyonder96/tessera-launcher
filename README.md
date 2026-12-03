@@ -61,7 +61,18 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.2.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.2.0)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.0)
+
+### 🆕 Novidades na v4.3.0
+- 🔐 **Entrar com o Google no Primeiro Acesso (1 Toque):**
+  - Integração nativa via AndroidX Credential Manager no Ato 5 do Onboarding e na tela de Licença, preenchendo seu nome e restaurando automaticamente assinaturas Pro vinculadas ao seu e-mail.
+- ⚡ **Gestos Sem Fricção & Permissões Limpas (Zero-Permission-First):**
+  - Novos gestos padrão que funcionam na hora sem exigir Acessibilidade (Busca rápida, Modo StandBy Pro, Lanterna e Hub de Notificações Tessera).
+  - Novo bloqueio de tela em 1 toque via **Administrador do Dispositivo** (`TesseraDeviceAdminReceiver`), evitando o bloqueio de Configurações Restritas do Android 13–16; Acessibilidade removida do Onboarding e mantida como *Modo Avançado Opcional* (sem a flag `canPerformGestures`).
+- 🕰️ **Correções na Home & Central de Telemetria:**
+  - Corrigida a exibição padrão do **Relógio Editorial da Tela Inicial** na primeira instalação (`CUPERTINO_MINIMAL` / fallback `MINIMAL`).
+  - **Widget de Foto na Tela Inicial** agora é opcional e vem **desativado por padrão**, com controle direto em *Personalização*.
+  - Correção da contagem precisa de **Tempo de Tela (hoje via `UsageEvents`)** e atualização imediata de **Memória RAM** na Central de Widgets.
 
 ### 🆕 Novidades na v4.2.0
 - 🔐 **Segurança & Licenciamento Assimétrico (Acesso Aberto):**

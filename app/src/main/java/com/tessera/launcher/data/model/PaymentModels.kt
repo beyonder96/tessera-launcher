@@ -70,3 +70,19 @@ data class PaymentStatusResult(
     val licenseInfo: LicenseInfo?,
     val message: String? = null
 )
+
+@Immutable
+data class GoogleUserProfile(
+    val sub: String,
+    val email: String,
+    val displayName: String? = null,
+    val givenName: String? = null,
+    val avatarUrl: String? = null
+)
+
+@Immutable
+data class GoogleAuthResult(
+    val user: GoogleUserProfile,
+    val licenseInfo: LicenseInfo?,
+    val message: String? = null
+)

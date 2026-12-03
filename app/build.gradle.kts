@@ -13,6 +13,17 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val localProperties = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) {
+        localFile.inputStream().use { load(it) }
+    }
+}
+
+val googleWebClientId = (System.getenv("TESSERA_GOOGLE_WEB_CLIENT_ID")
+    ?: localProperties.getProperty("TESSERA_GOOGLE_WEB_CLIENT_ID")
+    ?: "").trim().replace("\"", "\\\"")
+
 android {
     namespace = "com.tessera.launcher"
     compileSdk = 36
@@ -20,8 +31,9 @@ android {
         applicationId = "com.tessera.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 77
-        versionName = "4.2.0"
+        versionCode = 78
+        versionName = "4.3.0"
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     val releaseKeystorePath = System.getenv("TESSERA_KEYSTORE_PATH")
@@ -89,6 +101,9 @@ dependencies {
 
   // Core Android & AOT Baseline Profile Installer
   implementation(libs.androidx.browser)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services.auth)
+  implementation(libs.google.identity.googleid)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)

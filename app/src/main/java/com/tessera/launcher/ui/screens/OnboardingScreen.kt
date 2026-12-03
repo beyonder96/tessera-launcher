@@ -61,7 +61,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BrightnessAuto
@@ -76,7 +76,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
@@ -129,9 +129,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tessera.launcher.data.license.LicenseActivationResult
 import com.tessera.launcher.data.license.LicenseManager
 import com.tessera.launcher.data.license.LicenseTier
+import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
 import com.tessera.launcher.ui.components.DefaultLauncherAnimatedCard
-import com.tessera.launcher.ui.components.RestrictedSettingsAnimatedCard
-import com.tessera.launcher.ui.components.RestrictedSettingsGuideDialog
 import com.tessera.launcher.ui.components.SubscriptionMicroTagLabel
 import com.tessera.launcher.ui.state.LauncherUiState
 import com.tessera.launcher.ui.theme.ACCENT_COLOR_OPTIONS
@@ -1308,11 +1307,8 @@ private fun GestureTheaterCanvas(demoIndex: Int, accent: Color, isLight: Boolean
 // =========================================================================
 // ATO 4: PASSO A PASSO DE PERMISSÕES, LANÇADOR PADRÃO & CONFIGURAÇÕES RESTRITAS
 // =========================================================================
-private data class OnboardingRestrictedPrompt(
-    val permissionName: String,
-    val openSettings: () -> Unit
-)
-
+// ATO 4: PERMISSÕES SIMPLES DE 1 TOQUE & LANÇADOR PADRÃO
+// =========================================================================
 @Composable
 private fun Act4PermissionsAndDefaultSetup(
     viewModel: MainViewModel,
@@ -1325,9 +1321,6 @@ private fun Act4PermissionsAndDefaultSetup(
     val textSecondary = if (isLight) LightTextSecondary else TextSecondary
     val cardBg = if (isLight) LightCardBackground else Color(0xFF0F0F14)
     val cardBorder = if (isLight) LightCardBorder else Color(0xFF1E1E26)
-
-    var showRestrictedInlineGuide by remember { mutableStateOf(false) }
-    var restrictedDialogPrompt by remember { mutableStateOf<OnboardingRestrictedPrompt?>(null) }
 
     val roleRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1356,16 +1349,6 @@ private fun Act4PermissionsAndDefaultSetup(
         viewModel.refreshAllPermissions(context)
     }
 
-    val openAppInfo = {
-        runCatching {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }
-    }
-
     val requestDefaultLauncher = {
         val roleManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.getSystemService(RoleManager::class.java)
@@ -1391,35 +1374,6 @@ private fun Act4PermissionsAndDefaultSetup(
         }
     }
 
-    restrictedDialogPrompt?.let { prompt ->
-        RestrictedSettingsGuideDialog(
-            permissionName = prompt.permissionName,
-            accent = accent,
-            isLight = isLight,
-            onOpenAppInfo = { openAppInfo() },
-            onOpenPermissionSettings = prompt.openSettings,
-            onDismiss = { restrictedDialogPrompt = null }
-        )
-    }
-
-    val grantedStepCount = remember(
-        uiState.isDefaultLauncher,
-        uiState.hasLocationPermission,
-        uiState.hasCalendarPermission,
-        uiState.hasContactsPermission,
-        uiState.hasNotificationAccess,
-        uiState.hasAccessibilityService
-    ) {
-        listOf(
-            uiState.isDefaultLauncher,
-            uiState.hasLocationPermission,
-            uiState.hasCalendarPermission,
-            uiState.hasContactsPermission,
-            uiState.hasNotificationAccess,
-            uiState.hasAccessibilityService
-        ).count { it }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1440,7 +1394,7 @@ private fun Act4PermissionsAndDefaultSetup(
         Spacer(modifier = Modifier.height(4.dp))
 
         Text(
-            text = "Veja exatamente por que cada acesso existe. Tudo é opcional e processado 100% no seu aparelho ($grantedStepCount/6 ativas).",
+            text = "Acesso rápido e em 1 toque apenas para o que você quiser usar. Tudo é opcional e processado 100% no seu aparelho.",
             fontSize = 12.5.sp,
             lineHeight = 17.5.sp,
             color = textSecondary,
@@ -1459,7 +1413,7 @@ private fun Act4PermissionsAndDefaultSetup(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Passo a Passo das Permissões Principais com o Porquê
+        // Permissões Diretas em 1 Toque (Sem Configurações Restritas)
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = cardBg,
@@ -1520,125 +1474,34 @@ private fun Act4PermissionsAndDefaultSetup(
 
                 HorizontalDivider(color = cardBorder, thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
 
-                val openNotifSettings = {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        })
-                    }
-                }
                 OnboardingPermissionStepRow(
-                    icon = Icons.Outlined.Notifications,
-                    title = "Notificações & Música",
-                    why = "Por quê: controla Spotify/YouTube Music e mostra badges sutis.",
-                    requiresAndroid13Note = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasNotificationAccess,
-                    isGranted = uiState.hasNotificationAccess,
+                    icon = Icons.Outlined.Lock,
+                    title = "Bloquear Tela (2× Toque)",
+                    why = "Por quê: apaga a tela ao dar dois toques (1 toque via Admin, sem Acessibilidade).",
+                    isGranted = uiState.hasDeviceAdminLock || uiState.hasAccessibilityService,
                     isLight = isLight,
                     accent = accent,
                     onClick = {
-                        if (!uiState.hasNotificationAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            restrictedDialogPrompt = OnboardingRestrictedPrompt(
-                                permissionName = "Notificações & Música",
-                                openSettings = { openNotifSettings() }
-                            )
-                        } else {
-                            openNotifSettings()
-                        }
-                    }
-                )
-
-                HorizontalDivider(color = cardBorder, thickness = 1.dp, modifier = Modifier.padding(horizontal = 14.dp))
-
-                val openAccSettings = {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        })
-                    }
-                }
-                OnboardingPermissionStepRow(
-                    icon = Icons.Outlined.AccessibilityNew,
-                    title = "Acessibilidade (2× Toque)",
-                    why = "Por quê: permite bloquear a tela com dois toques no fundo vazio.",
-                    requiresAndroid13Note = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasAccessibilityService,
-                    isGranted = uiState.hasAccessibilityService,
-                    isLight = isLight,
-                    accent = accent,
-                    onClick = {
-                        if (!uiState.hasAccessibilityService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            restrictedDialogPrompt = OnboardingRestrictedPrompt(
-                                permissionName = "Acessibilidade",
-                                openSettings = { openAccSettings() }
-                            )
-                        } else {
-                            openAccSettings()
+                        if (!uiState.hasDeviceAdminLock) {
+                            runCatching {
+                                roleRequestLauncher.launch(TesseraDeviceAdminReceiver.createActivationIntent(context))
+                            }
                         }
                     }
                 )
             }
         }
 
-        // Guia Expansível de Configurações Restritas (Android 13+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isLight) Color(0xFFF3ECDA) else Color(0xFF15131C),
-                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showRestrictedInlineGuide = !showRestrictedInlineGuide }
-                    )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = if (isLight) Color(0xFFB45309) else Color(0xFFF59E0B),
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = "Android bloqueou Acessibilidade/Notificações? Ver passo a passo",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textPrimary,
-                            lineHeight = 15.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = if (showRestrictedInlineGuide) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = showRestrictedInlineGuide) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
-                    RestrictedSettingsAnimatedCard(
-                        accent = accent,
-                        isLight = isLight,
-                        onOpenAppInfo = { openAppInfo() }
-                    )
-                }
-            }
-        }
+        Text(
+            text = "Integrações extras (controle de música e barra do sistema) são opcionais e ficam em Configurações → Permissões.",
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = textSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
 
         Spacer(modifier = Modifier.height(14.dp))
     }
@@ -1788,6 +1651,7 @@ private fun Act5SubscriptionAndLaunch(
     isLight: Boolean,
     accent: Color
 ) {
+    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val textPrimary = if (isLight) LightTextPrimary else TextPrimary
     val textSecondary = if (isLight) LightTextSecondary else TextSecondary
@@ -1817,6 +1681,155 @@ private fun Act5SubscriptionAndLaunch(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        // Entrar com o Google no Primeiro Acesso (1 toque: preenche nome e restaura Pro se existir)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = cardBg,
+            border = BorderStroke(
+                1.dp,
+                if (uiState.googleAccountEmail != null) Color(0xFF10B981).copy(alpha = 0.50f) else cardBorder
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                if (uiState.googleAccountEmail != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = uiState.googleAccountName ?: "Conta Google conectada",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = uiState.googleAccountEmail,
+                                    fontSize = 11.5.sp,
+                                    color = textSecondary
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Sair",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { viewModel.signOutGoogleAccount() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "CONECTE SUA CONTA",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        color = textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Entre em 1 toque para personalizar seu nome e restaurar automaticamente sua licença Pro.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.5.sp,
+                        color = textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isLight) Color(0xFF1C1917) else Color.White,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clickable(enabled = !uiState.isGoogleAuthLoading) {
+                                keyboardController?.hide()
+                                viewModel.signInWithGoogle(context)
+                            }
+                            .tesseraPressFeedback()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (uiState.isGoogleAuthLoading) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = if (isLight) Color.White else Color.Black,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = "G",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isLight) Color.White else Color.Black
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Continuar com o Google",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLight) Color.White else Color.Black
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { viewModel.completeOnboarding() }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Continuar sem conta (Modo Teste 72h)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = textSecondary
+                        )
+                    }
+                }
+
+                uiState.googleAuthFeedback?.let { msg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.5.sp,
+                        color = if (uiState.googleAccountEmail != null) Color(0xFF10B981) else textSecondary
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
         // Cartão Principal: Assinatura Validada OU Modo Teste Ativo com Aviso
         if (isPaidOrMaster) {
             Surface(

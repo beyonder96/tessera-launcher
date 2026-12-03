@@ -279,19 +279,25 @@ fun JournalTelemetryRingsRow(
             )
 
             // 3. Anel Tempo de Tela (Meta base diária de 4 horas = 240 minutos)
-            val totalMins = if (screenTimeInfo != null && screenTimeInfo.hasPermission) {
-                screenTimeInfo.totalTimeMillis / (1000 * 60)
-            } else 0L
+            val hasUsagePerm = screenTimeInfo?.hasPermission == true
+            val totalMillis = if (hasUsagePerm) (screenTimeInfo?.totalTimeMillis ?: 0L) else 0L
+            val totalMins = totalMillis / (1000 * 60)
             val hours = totalMins / 60
             val remMins = totalMins % 60
-            val timeText = if (hours > 0) "${hours}h${remMins}m" else "${remMins}m"
-            val screenProgress = (totalMins / 240f).coerceIn(0f, 1f)
+            val timeText = when {
+                !hasUsagePerm -> "ATIVAR"
+                hours > 0 -> "${hours}h${remMins}m"
+                totalMins > 0 -> "${remMins}m"
+                totalMillis > 0 -> "<1m"
+                else -> "0m"
+            }
+            val screenProgress = if (hasUsagePerm) (totalMins / 240f).coerceIn(0f, 1f) else 0f
 
             TelemetryRingItem(
-                valueText = if (totalMins > 0) timeText else "--",
+                valueText = timeText,
                 labelText = "FOCO",
                 progress = screenProgress,
-                ringColor = Color(0xFF8B5CF6),
+                ringColor = if (hasUsagePerm) Color(0xFF8B5CF6) else Color(0xFFF59E0B),
                 isLightMode = isLightMode,
                 onClick = onScreenTimeClick,
                 centerIcon = Icons.Outlined.HourglassEmpty
@@ -349,9 +355,10 @@ private fun TelemetryRingItem(
             ) {
                 Text(
                     text = valueText,
-                    fontSize = 12.sp,
+                    fontSize = if (valueText.length >= 6) 10.sp else 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = textPrimary
+                    color = textPrimary,
+                    maxLines = 1
                 )
             }
         }

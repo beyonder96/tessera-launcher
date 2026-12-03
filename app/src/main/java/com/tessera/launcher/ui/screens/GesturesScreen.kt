@@ -38,12 +38,15 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SettingsApplications
@@ -101,10 +104,13 @@ fun getActionDisplayName(actionKey: String, apps: List<AppInfo>, isMasterAccess:
     return when {
         actionKey == "launcher_settings" -> "Configurações do launcher"
         actionKey == "system_settings" -> "Configurações do sistema"
-        actionKey == "notifications" -> "Notificações"
-        actionKey == "quick_settings" -> "Configurações rápidas"
+        actionKey == "notifications" -> "Cortina de Notificações (Sistema)"
+        actionKey == "quick_settings" -> "Configurações rápidas (Sistema)"
+        actionKey == "open_notifications_hub" -> "Hub de Notificações Tessera"
+        actionKey == "toggle_torch" -> "Ligar/Desligar Lanterna"
+        actionKey == "standby_mode" -> "Modo StandBy Pro"
         actionKey == "lock_screen" -> "Bloquear Tela"
-        actionKey == "open_keyboard" -> "Abrir teclado"
+        actionKey == "open_keyboard" -> "Abrir busca e teclado"
         actionKey == "open_widgets" -> "Central de Widgets"
         actionKey == "open_feed" -> "Feed de Notícias (RSS)"
         actionKey == "ai_search" -> if (isMasterAccess) "Pesquisa com IA (Groq / Gemini)" else "Central de Widgets"
@@ -759,59 +765,61 @@ fun GesturesScreen(
                         )
 
                         Text(
-                            text = "CONFIGURAÇÕES TESSERA",
+                            text = "FUNCIONAM NA HORA (0 PERMISSÕES)",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.2.sp
                             ),
                             color = tertiaryTextColor,
-                            modifier = Modifier.padding(bottom = 12.dp)
+                            modifier = Modifier.padding(bottom = 10.dp)
                         )
 
                         ActionOptionItem(
-                            icon = Icons.Outlined.Tune,
-                            title = "Configurações do launcher",
-                            isSelected = currentAction == "launcher_settings",
-                            onClick = { onSelectAction("launcher_settings") },
-                            isLight = isLight,
-                            primaryColor = primaryTextColor
-                        )
-                        ActionOptionItem(
-                            icon = Icons.Outlined.Settings,
-                            title = "Configurações do sistema",
-                            isSelected = currentAction == "system_settings",
-                            onClick = { onSelectAction("system_settings") },
-                            isLight = isLight,
-                            primaryColor = primaryTextColor
-                        )
-                        ActionOptionItem(
-                            icon = Icons.Outlined.Notifications,
-                            title = "Notificações",
-                            isSelected = currentAction == "notifications",
-                            onClick = { onSelectAction("notifications") },
-                            isLight = isLight,
-                            primaryColor = primaryTextColor
-                        )
-                        ActionOptionItem(
-                            icon = Icons.Outlined.Lock,
-                            title = "Bloquear Tela",
-                            isSelected = currentAction == "lock_screen",
-                            onClick = { onSelectAction("lock_screen") },
-                            isLight = isLight,
-                            primaryColor = primaryTextColor
-                        )
-                        ActionOptionItem(
                             icon = Icons.Outlined.Keyboard,
-                            title = "Abrir teclado",
+                            title = "Abrir busca e teclado",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
                             isSelected = currentAction == "open_keyboard",
                             onClick = { onSelectAction("open_keyboard") },
                             isLight = isLight,
                             primaryColor = primaryTextColor
                         )
                         ActionOptionItem(
+                            icon = Icons.Outlined.FlashlightOn,
+                            title = "Ligar/Desligar Lanterna",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
+                            isSelected = currentAction == "toggle_torch",
+                            onClick = { onSelectAction("toggle_torch") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
+                            icon = Icons.Outlined.Nightlight,
+                            title = "Modo StandBy Pro",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
+                            isSelected = currentAction == "standby_mode",
+                            onClick = { onSelectAction("standby_mode") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
+                            icon = Icons.Outlined.NotificationsActive,
+                            title = "Hub de Notificações Tessera",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
+                            isSelected = currentAction == "open_notifications_hub",
+                            onClick = { onSelectAction("open_notifications_hub") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
                             icon = Icons.Outlined.GridView,
                             title = "Central de Widgets",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
                             isSelected = currentAction == "open_widgets",
                             onClick = { onSelectAction("open_widgets") },
                             isLight = isLight,
@@ -820,16 +828,30 @@ fun GesturesScreen(
                         ActionOptionItem(
                             icon = Icons.Outlined.Dashboard,
                             title = "Feed de Notícias (RSS)",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
                             isSelected = currentAction == "open_feed",
                             onClick = { onSelectAction("open_feed") },
                             isLight = isLight,
                             primaryColor = primaryTextColor
                         )
                         ActionOptionItem(
-                            icon = Icons.Outlined.SettingsApplications,
-                            title = "Configurações rápidas",
-                            isSelected = currentAction == "quick_settings",
-                            onClick = { onSelectAction("quick_settings") },
+                            icon = Icons.Outlined.Tune,
+                            title = "Configurações do launcher",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
+                            isSelected = currentAction == "launcher_settings",
+                            onClick = { onSelectAction("launcher_settings") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
+                            icon = Icons.Outlined.Settings,
+                            title = "Configurações do sistema",
+                            badge = "PRONTO",
+                            isBadgeReady = true,
+                            isSelected = currentAction == "system_settings",
+                            onClick = { onSelectAction("system_settings") },
                             isLight = isLight,
                             primaryColor = primaryTextColor
                         )
@@ -837,12 +859,59 @@ fun GesturesScreen(
                             ActionOptionItem(
                                 icon = Icons.Outlined.AutoAwesome,
                                 title = "Pesquisa com IA (Groq / Gemini)",
+                                badge = "PRONTO",
+                                isBadgeReady = true,
                                 isSelected = currentAction == "ai_search",
                                 onClick = { onSelectAction("ai_search") },
                                 isLight = isLight,
                                 primaryColor = primaryTextColor
                             )
                         }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = "AÇÕES DO SISTEMA (OPCIONAIS)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            ),
+                            color = tertiaryTextColor,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+
+                        val isLockReady = uiState.hasDeviceAdminLock || uiState.hasAccessibilityService
+                        ActionOptionItem(
+                            icon = Icons.Outlined.Lock,
+                            title = "Bloquear Tela",
+                            badge = if (isLockReady) "ATIVO" else "1 TOQUE",
+                            isBadgeReady = isLockReady,
+                            isSelected = currentAction == "lock_screen",
+                            onClick = { onSelectAction("lock_screen") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
+                            icon = Icons.Outlined.Notifications,
+                            title = "Cortina de Notificações (Sistema)",
+                            badge = if (uiState.hasAccessibilityService) "ATIVO" else "OPCIONAL",
+                            isBadgeReady = uiState.hasAccessibilityService,
+                            isSelected = currentAction == "notifications",
+                            onClick = { onSelectAction("notifications") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
+                        ActionOptionItem(
+                            icon = Icons.Outlined.SettingsApplications,
+                            title = "Configurações rápidas (Sistema)",
+                            badge = if (uiState.hasAccessibilityService) "ATIVO" else "OPCIONAL",
+                            isBadgeReady = uiState.hasAccessibilityService,
+                            isSelected = currentAction == "quick_settings",
+                            onClick = { onSelectAction("quick_settings") },
+                            isLight = isLight,
+                            primaryColor = primaryTextColor
+                        )
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -1159,7 +1228,9 @@ private fun ActionOptionItem(
     isSelected: Boolean,
     onClick: () -> Unit,
     isLight: Boolean,
-    primaryColor: Color
+    primaryColor: Color,
+    badge: String? = null,
+    isBadgeReady: Boolean = true
 ) {
     val selectedBg = if (isLight) Color(0xFFE8E4D8) else Color(0xFF1B1C22)
     val iconBoxBg = if (isLight) Color(0xFFEFECE2) else Color(0xFF19191E)
@@ -1197,6 +1268,23 @@ private fun ActionOptionItem(
             color = primaryColor,
             modifier = Modifier.weight(1f)
         )
+        if (!badge.isNullOrBlank()) {
+            val badgeColor = if (isBadgeReady) Color(0xFF10B981) else Color(0xFFF59E0B)
+            Box(
+                modifier = Modifier
+                    .padding(end = if (isSelected) 8.dp else 0.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isLight && !isBadgeReady) Color(0xFFB45309) else badgeColor
+                )
+            }
+        }
         if (isSelected) {
             Icon(
                 imageVector = Icons.Outlined.Check,

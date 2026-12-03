@@ -50,6 +50,8 @@ jobs:
         run: chmod +x gradlew
 
       - name: Compile Kotlin, Run Unit Tests & R8 Release Build
+        env:
+          TESSERA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TESSERA_GOOGLE_WEB_CLIENT_ID }}
         run: ./gradlew compileDebugKotlin testDebugUnitTest assembleRelease --stacktrace
 
       - name: Upload Test Reports
