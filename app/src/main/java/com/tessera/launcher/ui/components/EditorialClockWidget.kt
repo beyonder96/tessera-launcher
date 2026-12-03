@@ -242,7 +242,7 @@ fun EditorialClockWidget(
         }
     }
 
-    val dateFormatted = remember {
+    val dateFormatted = remember(formattedDate) {
         try {
             val cal = Calendar.getInstance()
             val sdf = SimpleDateFormat("EEE, d 'de' MMMM", Locale.forLanguageTag("pt-BR"))

@@ -33,7 +33,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +81,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -176,11 +177,13 @@ import com.tessera.launcher.ui.theme.DarkBackgroundTranslucent
 import com.tessera.launcher.ui.theme.LightBackground
 import com.tessera.launcher.ui.theme.tokens.LateralSpatialMath
 import com.tessera.launcher.ui.viewmodel.MainViewModel
+import com.tessera.launcher.ui.viewmodel.delegates.HomeGestureMath
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 
 @Composable
 fun HomeScreen(
@@ -247,6 +250,10 @@ fun HomeScreen(
     var pendingDrawerVelocity by remember { mutableFloatStateOf(0f) }
     var drawerPredictiveBack by remember { mutableFloatStateOf(0f) }
     var settingsPredictiveBack by remember { mutableFloatStateOf(0f) }
+    var isDraggingLateral by remember { mutableStateOf(false) }
+    var isDraggingDrawer by remember { mutableStateOf(false) }
+    val lateralSnapGen = remember { intArrayOf(0) }
+    val drawerSnapGen = remember { intArrayOf(0) }
 
     val drawerKeyboardDismissNestedScroll = remember(keyboardController, focusManager) {
         object : NestedScrollConnection {
@@ -260,7 +267,7 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(uiState.isFeedOpen) {
+    LaunchedEffect(uiState.isFeedOpen, isDraggingLateral) {
         val vel = pendingPanelVelocity
         pendingPanelVelocity = 0f
         if (uiState.isFeedOpen) {
@@ -269,7 +276,7 @@ fun HomeScreen(
                 animationSpec = LateralSpatialMath.springSpatialCinematic,
                 initialVelocity = vel
             )
-        } else if (panelProgress.value > 0f) {
+        } else if (!isDraggingLateral && panelProgress.value > 0f) {
             panelProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = LateralSpatialMath.springSpatialCinematic,
@@ -280,7 +287,7 @@ fun HomeScreen(
 
     val targetDrawerOpen = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty()
     val drawerSpatialSpec = Tessera.motion.springSpatial
-    LaunchedEffect(targetDrawerOpen) {
+    LaunchedEffect(targetDrawerOpen, isDraggingDrawer) {
         val vel = pendingDrawerVelocity
         pendingDrawerVelocity = 0f
         if (targetDrawerOpen) {
@@ -289,7 +296,7 @@ fun HomeScreen(
                 animationSpec = drawerSpatialSpec,
                 initialVelocity = vel
             )
-        } else if (drawerProgress.value > 0f) {
+        } else if (!isDraggingDrawer && drawerProgress.value > 0f) {
             drawerProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = drawerSpatialSpec,
@@ -298,27 +305,83 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(uiState.shouldShowOnboarding) {
+        if (!uiState.shouldShowOnboarding) {
+            drawerPredictiveBack = 0f
+            settingsPredictiveBack = 0f
+            if (!targetDrawerOpen && drawerProgress.value > 0f) {
+                drawerProgress.snapTo(0f)
+            }
+            if (!uiState.isFeedOpen && panelProgress.value > 0f) {
+                panelProgress.snapTo(0f)
+            }
+        }
+    }
+
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                drawerPredictiveBack = 0f
+                settingsPredictiveBack = 0f
+                if (!targetDrawerOpen && !isDraggingDrawer && drawerProgress.value > 0f) {
+                    scope.launch { drawerProgress.snapTo(0f) }
+                }
+                if (!uiState.isFeedOpen && !isDraggingLateral && panelProgress.value > 0f) {
+                    scope.launch { panelProgress.snapTo(0f) }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var selectedAppForMenu by remember { mutableStateOf<AppInfo?>(null) }
     var activePopUpWidgetApp by remember { mutableStateOf<AppInfo?>(null) }
     var isNotesTasksOpen by remember { mutableStateOf(false) }
     var folderToView by remember { mutableStateOf<AppFolder?>(null) }
     val haptic = LocalHapticFeedback.current
 
-    val isRestingHomeScreen = !uiState.isDrawerOpen &&
-        !uiState.isSettingsOpen &&
-        !uiState.isFeedOpen &&
+    val canStartHomeGesture = HomeGestureMath.canStartHomeGesture(
+        state = uiState,
+        hasFolderOpen = folderToView != null,
+        hasAppMenuOpen = selectedAppForMenu != null,
+        hasPopUpWidgetOpen = activePopUpWidgetApp != null
+    )
+
+    val isRestingHomeScreen = canStartHomeGesture &&
         panelProgress.value <= 0.01f &&
-        drawerProgress.value <= 0.01f &&
-        !uiState.isSearchExpanded &&
-        uiState.searchQuery.isEmpty() &&
-        folderToView == null &&
-        selectedAppForMenu == null &&
-        activePopUpWidgetApp == null &&
-        !uiState.shouldShowOnboarding &&
-        uiState.proUpgradeFeatureName == null &&
-        !uiState.isSafeModeRecoveryOpen
+        drawerProgress.value <= 0.01f
+
+    val currentCanStartHomeGesture by rememberUpdatedState(canStartHomeGesture)
+    val currentTargetDrawerOpen by rememberUpdatedState(targetDrawerOpen)
+    val currentIsFeedOpen by rememberUpdatedState(uiState.isFeedOpen)
+    val currentLeftScreenMode by rememberUpdatedState(uiState.leftScreenMode)
+    val currentIsZenMode by rememberUpdatedState(uiState.isZenModeActive)
+    val currentHasProAccess by rememberUpdatedState(uiState.hasProAccess)
+    val currentDoubleTapEnabled by rememberUpdatedState(uiState.isDoubleTapEnabled)
+    val currentDoubleTapAction by rememberUpdatedState(uiState.doubleTapAction)
+    val currentHoldEnabled by rememberUpdatedState(uiState.isHoldEnabled)
+    val currentHoldAction by rememberUpdatedState(uiState.holdAction)
+    val currentSwipeDownEnabled by rememberUpdatedState(uiState.isSwipeDownEnabled)
+    val currentSwipeDownAction by rememberUpdatedState(uiState.swipeDownAction)
+    val currentSwipeUpEnabled by rememberUpdatedState(uiState.isSwipeUpEnabled)
+    val currentSwipeUpAction by rememberUpdatedState(uiState.swipeUpAction)
+    val currentSwipeLeftEnabled by rememberUpdatedState(uiState.isSwipeLeftEnabled)
+    val currentSwipeLeftAction by rememberUpdatedState(uiState.swipeLeftAction)
+    val currentSwipeRightEnabled by rememberUpdatedState(uiState.isSwipeRightEnabled)
+    val currentSwipeRightAction by rememberUpdatedState(uiState.swipeRightAction)
+    val currentPinchInEnabled by rememberUpdatedState(uiState.isPinchInEnabled)
+    val currentPinchInAction by rememberUpdatedState(uiState.pinchInAction)
+    val currentPinchOutEnabled by rememberUpdatedState(uiState.isPinchOutEnabled)
+    val currentPinchOutAction by rememberUpdatedState(uiState.pinchOutAction)
+    val currentSwipeUpTwoFingersEnabled by rememberUpdatedState(uiState.isSwipeUpTwoFingersEnabled)
+    val currentSwipeUpTwoFingersAction by rememberUpdatedState(uiState.swipeUpTwoFingersAction)
+    val currentSwipeDownTwoFingersEnabled by rememberUpdatedState(uiState.isSwipeDownTwoFingersEnabled)
+    val currentSwipeDownTwoFingersAction by rememberUpdatedState(uiState.swipeDownTwoFingersAction)
+    val currentDoubleFingerTapEnabled by rememberUpdatedState(uiState.isDoubleFingerTapEnabled)
+    val currentDoubleFingerTapAction by rememberUpdatedState(uiState.doubleFingerTapAction)
 
     val allApps = (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
 
@@ -499,266 +562,267 @@ fun HomeScreen(
                     }
                 }
                 .padding(top = statusBarTopPadding)
-                // Gestos de Toque: Toque duplo e Manter pressionado (Restritos à Tela Inicial Limpa)
-                .pointerInput(
-                isRestingHomeScreen,
-                uiState.isDoubleTapEnabled,
-                uiState.doubleTapAction,
-                uiState.isHoldEnabled,
-                uiState.holdAction
-            ) {
-                if (!isRestingHomeScreen) return@pointerInput
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (isRestingHomeScreen && uiState.isDoubleTapEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.executeGestureAction(uiState.doubleTapAction, context)
+                // Gestos com Dois Dedos (passagem Initial: intercepta apenas ao detectar 2+ dedos, sem atrapalhar toques/arrastes de 1 dedo)
+                .pointerInput(screenWidthPx, screenHeightPx) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        if (!currentCanStartHomeGesture) {
+                            do {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            } while (ev.changes.any { it.pressed })
+                            return@awaitEachGesture
                         }
-                    },
-                    onLongPress = {
-                        if (isRestingHomeScreen && uiState.isHoldEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.executeGestureAction(uiState.holdAction, context)
-                        }
-                    }
-                )
-            }
-            // Gestos com Dois Dedos (Swipe com 2 dedos, Pinça para dentro/fora e Toque com 2 dedos)
-            .pointerInput(
-                isRestingHomeScreen,
-                uiState.isSwipeDownTwoFingersEnabled,
-                uiState.swipeDownTwoFingersAction,
-                uiState.isSwipeUpTwoFingersEnabled,
-                uiState.swipeUpTwoFingersAction,
-                uiState.isPinchInEnabled,
-                uiState.pinchInAction,
-                uiState.isPinchOutEnabled,
-                uiState.pinchOutAction,
-                uiState.isDoubleFingerTapEnabled,
-                uiState.doubleFingerTapAction
-            ) {
-                if (!isRestingHomeScreen) return@pointerInput
-                awaitEachGesture {
-                    val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    if (!isRestingHomeScreen) return@awaitEachGesture
-                    var hadTwoPointers = false
-                    var initialDistance = 0f
-                    var lastDistance = 0f
-                    var initialCenterY = 0f
-                    var lastCenterY = 0f
-                    val startTime = System.currentTimeMillis()
+                        var hadTwoPointers = false
+                        var initialDistance = 0f
+                        var lastDistance = 0f
+                        var initialCenterY = 0f
+                        var lastCenterY = 0f
+                        val startTime = System.currentTimeMillis()
 
-                    do {
-                        val event = awaitPointerEvent()
-                        val activePointers = event.changes.filter { it.pressed }
-                        if (activePointers.size >= 2) {
-                            hadTwoPointers = true
-                            val p1 = activePointers[0].position
-                            val p2 = activePointers[1].position
-                            val currentDist = kotlin.math.hypot(p1.x - p2.x, p1.y - p2.y)
-                            val currentCenter = (p1.y + p2.y) / 2f
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val activePointers = event.changes.filter { it.pressed }
+                            if (activePointers.size >= 2) {
+                                hadTwoPointers = true
+                                val p1 = activePointers[0].position
+                                val p2 = activePointers[1].position
+                                val currentDist = hypot(p1.x - p2.x, p1.y - p2.y)
+                                val currentCenter = (p1.y + p2.y) / 2f
 
-                            if (initialDistance == 0f) {
-                                initialDistance = currentDist
-                                initialCenterY = currentCenter
+                                if (initialDistance == 0f) {
+                                    initialDistance = currentDist
+                                    initialCenterY = currentCenter
+                                }
+                                lastDistance = currentDist
+                                lastCenterY = currentCenter
+                                event.changes.forEach { it.consume() }
+                            } else if (hadTwoPointers) {
+                                event.changes.forEach { it.consume() }
                             }
-                            lastDistance = currentDist
-                            lastCenterY = currentCenter
-                            event.changes.forEach { it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
+                        } while (event.changes.any { it.pressed })
 
-                    if (hadTwoPointers && initialDistance > 0f) {
-                        val duration = System.currentTimeMillis() - startTime
-                        val deltaY = lastCenterY - initialCenterY
-                        val distanceDiff = lastDistance - initialDistance
-                        val distanceRatio = if (initialDistance > 0f) lastDistance / initialDistance else 1f
+                        if (hadTwoPointers && initialDistance > 0f && currentCanStartHomeGesture) {
+                            val duration = System.currentTimeMillis() - startTime
+                            val deltaY = lastCenterY - initialCenterY
+                            val distanceDiff = lastDistance - initialDistance
+                            val distanceRatio = if (initialDistance > 0f) lastDistance / initialDistance else 1f
 
-                        when {
-                            // Pinçar para dentro (Pinch in)
-                            distanceRatio < 0.75f && distanceDiff < -40f && uiState.isPinchInEnabled -> {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.pinchInAction, context)
-                            }
-                            // Pinçar para fora (Pinch out)
-                            distanceRatio > 1.30f && distanceDiff > 40f && uiState.isPinchOutEnabled -> {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.pinchOutAction, context)
-                            }
-                            // Deslizar 2 dedos para cima
-                            deltaY < -50f && kotlin.math.abs(deltaY) > kotlin.math.abs(distanceDiff) && uiState.isSwipeUpTwoFingersEnabled -> {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.swipeUpTwoFingersAction, context)
-                            }
-                            // Deslizar 2 dedos para baixo
-                            deltaY > 50f && kotlin.math.abs(deltaY) > kotlin.math.abs(distanceDiff) && uiState.isSwipeDownTwoFingersEnabled -> {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.swipeDownTwoFingersAction, context)
-                            }
-                            // Toque com dois dedos (rápido e sem grande deslocamento)
-                            duration < 350 && kotlin.math.abs(deltaY) < 25f && kotlin.math.abs(distanceDiff) < 25f && uiState.isDoubleFingerTapEnabled -> {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.doubleFingerTapAction, context)
+                            when {
+                                distanceRatio < 0.75f && distanceDiff < -40f && currentPinchInEnabled -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.executeGestureAction(currentPinchInAction, context)
+                                }
+                                distanceRatio > 1.30f && distanceDiff > 40f && currentPinchOutEnabled -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.executeGestureAction(currentPinchOutAction, context)
+                                }
+                                deltaY < -50f && abs(deltaY) > abs(distanceDiff) && currentSwipeUpTwoFingersEnabled -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.executeGestureAction(currentSwipeUpTwoFingersAction, context)
+                                }
+                                deltaY > 50f && abs(deltaY) > abs(distanceDiff) && currentSwipeDownTwoFingersEnabled -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.executeGestureAction(currentSwipeDownTwoFingersAction, context)
+                                }
+                                duration < 350 && abs(deltaY) < 25f && abs(distanceDiff) < 25f && currentDoubleFingerTapEnabled -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.executeGestureAction(currentDoubleFingerTapAction, context)
+                                }
                             }
                         }
                     }
                 }
-            }
-            // Gestos de Deslizar 1:1: Gaveta Vertical, Tela Lateral (-1) e Ações Rápidas
-            .pointerInput(
-                isRestingHomeScreen,
-                screenWidthPx,
-                screenHeightPx,
-                uiState.isSwipeDownEnabled,
-                uiState.swipeDownAction,
-                uiState.isSwipeUpEnabled,
-                uiState.swipeUpAction,
-                uiState.isSwipeLeftEnabled,
-                uiState.swipeLeftAction,
-                uiState.isSwipeRightEnabled,
-                uiState.swipeRightAction,
-                uiState.leftScreenMode,
-                uiState.isZenModeActive,
-                uiState.hasProAccess
-            ) {
-                if (!isRestingHomeScreen) return@pointerInput
-                var totalDragX = 0f
-                var totalDragY = 0f
-                var lockedAxis = 0 // 0=none, 1=horizontal, 2=vertical
-                var trackingLateral = false
-                var trackingDrawer = false
-                var velocityTracker: VelocityTracker? = null
-                val drawerDragSpanPx = (screenHeightPx * 0.36f).coerceAtLeast(180f)
-                val defaultSwipeUpOpensDrawer = !uiState.isSwipeUpEnabled ||
-                    uiState.swipeUpAction == "open_drawer" ||
-                    uiState.swipeUpAction == "open_keyboard"
+                // Gestos de Toque: Toque duplo e Manter pressionado (chave estável; estado via rememberUpdatedState)
+                .pointerInput(screenWidthPx, screenHeightPx) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (currentCanStartHomeGesture && currentDoubleTapEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.executeGestureAction(currentDoubleTapAction, context)
+                            }
+                        },
+                        onLongPress = {
+                            if (currentCanStartHomeGesture && currentHoldEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.executeGestureAction(currentHoldAction, context)
+                            }
+                        }
+                    )
+                }
+                // Gestos de Deslizar 1:1: Gaveta Vertical, Tela Lateral (-1) e Ações Rápidas (nunca cancela no meio do arraste)
+                .pointerInput(screenWidthPx, screenHeightPx) {
+                    val drawerDragSpanPx = (screenHeightPx * 0.34f).coerceAtLeast(180f)
+                    val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(14f)
 
-                detectDragGestures(
-                    onDragStart = {
-                        totalDragX = 0f
-                        totalDragY = 0f
-                        lockedAxis = 0
-                        trackingLateral = false
-                        trackingDrawer = false
-                        velocityTracker = VelocityTracker()
-                    },
-                    onDragEnd = {
-                        val vel = velocityTracker?.calculateVelocity() ?: androidx.compose.ui.unit.Velocity.Zero
-                        velocityTracker = null
-
-                        if (!isRestingHomeScreen && !trackingLateral && !trackingDrawer) {
-                            return@detectDragGestures
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (!currentCanStartHomeGesture) {
+                            do {
+                                val ev = awaitPointerEvent()
+                            } while (ev.changes.any { it.pressed })
+                            return@awaitEachGesture
                         }
 
-                        if (trackingLateral) {
-                            val shouldOpen = panelProgress.value >= LateralSpatialMath.OPEN_PROGRESS_THRESHOLD ||
-                                vel.x >= LateralSpatialMath.FLING_VELOCITY_THRESHOLD_PX
-                            val normVel = LateralSpatialMath.clampNormalizedVelocity(vel.x, screenWidthPx)
-                            if (shouldOpen) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                pendingPanelVelocity = normVel
-                                viewModel.warmUpLateralPanel()
-                                viewModel.openFeed()
-                            } else {
-                                scope.launch {
-                                    panelProgress.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = LateralSpatialMath.springSpatialCinematic,
-                                        initialVelocity = normVel
-                                    )
+                        var totalDragX = 0f
+                        var totalDragY = 0f
+                        var lockedAxis = 0 // 0=none, 1=horizontal, 2=vertical
+                        var trackingLateral = false
+                        var trackingDrawer = false
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        var gestureFinishedCleanly = false
+                        val defaultSwipeUpOpensDrawer = !currentSwipeUpEnabled ||
+                            currentSwipeUpAction == "open_drawer" ||
+                            currentSwipeUpAction == "open_keyboard"
+
+                        try {
+                            var lastPos = down.position
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val activeCount = event.changes.count { it.pressed }
+                                if (activeCount >= 2) {
+                                    break
                                 }
-                            }
-                            return@detectDragGestures
-                        }
-
-                        if (trackingDrawer) {
-                            val shouldOpen = drawerProgress.value >= 0.22f || vel.y <= -480f
-                            val normVel = ((-vel.y) / drawerDragSpanPx).coerceIn(-3f, 3f)
-                            if (shouldOpen) {
-                                pendingDrawerVelocity = normVel
-                                viewModel.expandSearch()
-                                viewModel.openDrawer()
-                                try {
-                                    focusRequester.requestFocus()
-                                    keyboardController?.show()
-                                } catch (_: Exception) {}
-                            } else {
-                                scope.launch {
-                                    drawerProgress.animateTo(0f, drawerSpatialSpec, initialVelocity = normVel)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) {
+                                    gestureFinishedCleanly = true
+                                    break
                                 }
-                            }
-                            return@detectDragGestures
-                        }
+                                if (change.isConsumed) {
+                                    break
+                                }
 
-                        val absX = abs(totalDragX)
-                        val absY = abs(totalDragY)
-                        if (absY > absX && absY > 55f) {
-                            if (totalDragY < 0 && uiState.isSwipeUpEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.swipeUpAction, context)
-                            } else if (totalDragY > 0 && uiState.isSwipeDownEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.swipeDownAction, context)
-                            }
-                        } else if (absX > absY && absX > 55f) {
-                            if (totalDragX < 0 && uiState.isSwipeLeftEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.executeGestureAction(uiState.swipeLeftAction, context)
-                            } else if (totalDragX > 0) {
-                                if (uiState.leftScreenMode != "disabled" && !uiState.isZenModeActive) {
-                                    viewModel.requirePro("Tela Lateral (−1)") {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.warmUpLateralPanel()
-                                        viewModel.openFeed()
+                                val delta = change.position - lastPos
+                                lastPos = change.position
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                totalDragX += delta.x
+                                totalDragY += delta.y
+
+                                if (lockedAxis == 0) {
+                                    val absX = abs(totalDragX)
+                                    val absY = abs(totalDragY)
+                                    if (absX > touchSlop || absY > touchSlop) {
+                                        lockedAxis = if (absX >= absY) 1 else 2
+                                        if (lockedAxis == 1 && totalDragX > 0f &&
+                                            currentLeftScreenMode != "disabled" &&
+                                            !currentIsZenMode &&
+                                            currentHasProAccess
+                                        ) {
+                                            trackingLateral = true
+                                            isDraggingLateral = true
+                                            viewModel.warmUpLateralPanel()
+                                        } else if (lockedAxis == 2 && totalDragY < 0f && defaultSwipeUpOpensDrawer) {
+                                            trackingDrawer = true
+                                            isDraggingDrawer = true
+                                        }
                                     }
-                                } else if (uiState.isSwipeRightEnabled && !uiState.isZenModeActive) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.executeGestureAction(uiState.swipeRightAction, context)
+                                }
+
+                                if (lockedAxis != 0) {
+                                    change.consume()
+                                    if (trackingLateral) {
+                                        val p = (totalDragX / screenWidthPx).coerceIn(0f, 1f)
+                                        val gen = lateralSnapGen[0]
+                                        scope.launch {
+                                            if (gen == lateralSnapGen[0]) panelProgress.snapTo(p)
+                                        }
+                                    } else if (trackingDrawer) {
+                                        val p = HomeGestureMath.computeDrawerProgress(totalDragY, drawerDragSpanPx)
+                                        val gen = drawerSnapGen[0]
+                                        scope.launch {
+                                            if (gen == drawerSnapGen[0]) drawerProgress.snapTo(p)
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    },
-                    onDragCancel = {
-                        velocityTracker = null
-                        if (trackingLateral) {
-                            scope.launch { panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic) }
-                        }
-                        if (trackingDrawer) {
-                            scope.launch { drawerProgress.animateTo(0f, drawerSpatialSpec) }
-                        }
-                        totalDragX = 0f
-                        totalDragY = 0f
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        velocityTracker?.addPosition(change.uptimeMillis, change.position)
-                        totalDragX += dragAmount.x
-                        totalDragY += dragAmount.y
+                        } finally {
+                            lateralSnapGen[0]++
+                            drawerSnapGen[0]++
+                            isDraggingLateral = false
+                            isDraggingDrawer = false
 
-                        if (lockedAxis == 0) {
-                            val absX = abs(totalDragX)
-                            val absY = abs(totalDragY)
-                            if (absX > 14f || absY > 14f) {
-                                lockedAxis = if (absX >= absY) 1 else 2
-                                if (lockedAxis == 1 && totalDragX > 0f && uiState.leftScreenMode != "disabled" && !uiState.isZenModeActive && uiState.hasProAccess) {
-                                    trackingLateral = true
-                                    viewModel.warmUpLateralPanel()
-                                } else if (lockedAxis == 2 && totalDragY < 0f && defaultSwipeUpOpensDrawer) {
-                                    trackingDrawer = true
+                            if (gestureFinishedCleanly && (trackingLateral || trackingDrawer || currentCanStartHomeGesture)) {
+                                val vel = velocityTracker.calculateVelocity()
+                                when {
+                                    trackingLateral -> {
+                                        val currentP = (totalDragX / screenWidthPx).coerceIn(0f, 1f)
+                                        val shouldOpen = maxOf(panelProgress.value, currentP) >= LateralSpatialMath.OPEN_PROGRESS_THRESHOLD ||
+                                            vel.x >= LateralSpatialMath.FLING_VELOCITY_THRESHOLD_PX
+                                        val normVel = LateralSpatialMath.clampNormalizedVelocity(vel.x, screenWidthPx)
+                                        if (shouldOpen) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            pendingPanelVelocity = normVel
+                                            viewModel.warmUpLateralPanel()
+                                            viewModel.openFeed()
+                                        } else {
+                                            scope.launch {
+                                                panelProgress.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = LateralSpatialMath.springSpatialCinematic,
+                                                    initialVelocity = normVel
+                                                )
+                                            }
+                                        }
+                                    }
+                                    trackingDrawer -> {
+                                        val currentP = HomeGestureMath.computeDrawerProgress(totalDragY, drawerDragSpanPx)
+                                        val shouldOpen = HomeGestureMath.shouldOpenDrawerOnRelease(
+                                            currentProgress = maxOf(drawerProgress.value, currentP),
+                                            velocityYPx = vel.y
+                                        )
+                                        val normVel = ((-vel.y) / drawerDragSpanPx).coerceIn(-3f, 3f)
+                                        if (shouldOpen) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            pendingDrawerVelocity = normVel
+                                            viewModel.openDrawer()
+                                        } else {
+                                            scope.launch {
+                                                drawerProgress.animateTo(0f, drawerSpatialSpec, initialVelocity = normVel)
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        val absX = abs(totalDragX)
+                                        val absY = abs(totalDragY)
+                                        if (absY > absX && absY > HomeGestureMath.SWIPE_TRIGGER_THRESHOLD_PX) {
+                                            if (totalDragY < 0 && currentSwipeUpEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                viewModel.executeGestureAction(currentSwipeUpAction, context)
+                                            } else if (totalDragY > 0 && currentSwipeDownEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                viewModel.executeGestureAction(currentSwipeDownAction, context)
+                                            }
+                                        } else if (absX > absY && absX > HomeGestureMath.SWIPE_TRIGGER_THRESHOLD_PX) {
+                                            if (totalDragX < 0 && currentSwipeLeftEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                viewModel.executeGestureAction(currentSwipeLeftAction, context)
+                                            } else if (totalDragX > 0) {
+                                                if (currentLeftScreenMode != "disabled" && !currentIsZenMode) {
+                                                    viewModel.requirePro("Tela Lateral (−1)") {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.warmUpLateralPanel()
+                                                        viewModel.openFeed()
+                                                    }
+                                                } else if (currentSwipeRightEnabled && !currentIsZenMode) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.executeGestureAction(currentSwipeRightAction, context)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if (trackingLateral && !currentIsFeedOpen) {
+                                    scope.launch { panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic) }
+                                }
+                                if (trackingDrawer && !currentTargetDrawerOpen) {
+                                    scope.launch { drawerProgress.animateTo(0f, drawerSpatialSpec) }
                                 }
                             }
-                        }
-
-                        if (trackingLateral) {
-                            val p = (totalDragX / screenWidthPx).coerceIn(0f, 1f)
-                            scope.launch { panelProgress.snapTo(p) }
-                        } else if (trackingDrawer) {
-                            val p = ((-totalDragY) / drawerDragSpanPx).coerceIn(0f, 1f)
-                            scope.launch { drawerProgress.snapTo(p) }
                         }
                     }
-                )
-            }
+                }
     ) {
 
         // Toque de Descarte Suave: Quando a busca estiver expandida na home, toque fora recolhe a busca e esconde o teclado
@@ -779,10 +843,17 @@ fun HomeScreen(
         }
 
         // Centro da Tela Inicial: Relógio Tipográfico de Autor, Dica de Primeiro Uso & Moldura de Foto Minimalista
-        if (!uiState.isSearchExpanded && !uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && drawerProgress.value <= 0.02f) {
+        if (!uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && drawerProgress.value < 0.85f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val p = drawerProgress.value
+                        if (p > 0.001f) {
+                            alpha = HomeGestureMath.computeClockFadeAlpha(p)
+                            translationY = -p * 42f
+                        }
+                    }
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
@@ -856,13 +927,18 @@ fun HomeScreen(
             }
         }
 
-        val isBackdropVisible = uiState.isSearchExpanded || uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        val isDrawerActive = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        val isBackdropVisible = uiState.isSearchExpanded || isDrawerActive
         if (isBackdropVisible) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val base = if (uiState.isSearchExpanded) maxOf(drawerProgress.value, 1f) else drawerProgress.value
+                        val base = HomeGestureMath.computeBackdropBaseAlpha(
+                            isDrawerActive = isDrawerActive,
+                            isSearchExpanded = uiState.isSearchExpanded,
+                            drawerProgress = drawerProgress.value
+                        )
                         alpha = (base * (1f - drawerPredictiveBack * 0.6f)).coerceIn(0f, 1f)
                     }
                     .background(drawerBackdropBrush)
@@ -1447,7 +1523,7 @@ fun HomeScreen(
                     searchQuery = uiState.searchQuery,
                     onQueryChange = { viewModel.onSearchQueryChange(it) },
                     onExpandClick = {
-                        viewModel.expandSearch()
+                        viewModel.openDrawer()
                     },
                     onOpenSettings = {
                         keyboardController?.hide()

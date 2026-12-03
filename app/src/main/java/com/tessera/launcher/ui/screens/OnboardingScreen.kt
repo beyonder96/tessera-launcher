@@ -1114,7 +1114,7 @@ private fun Act3SpatialChoreography(accent: Color, isLight: Boolean) {
         val gestures = listOf(
             Triple("Deslizar ↑", "Gaveta e Busca Instantânea", "Abre o teclado e lista inteligente indexada de A-Z"),
             Triple("Deslizar →", "Tela Lateral (−1)", "Acesso imediato à Central de Widgets Bento e Feed RSS"),
-            Triple("2× Toque", "Bloquear a Tela", "Apaga a tela instantaneamente através do serviço de acessibilidade")
+            Triple("2× Toque", "Bloquear a Tela", "Apaga a tela em 1 toque via Administrador do Dispositivo (sem permissões extras)")
         )
 
         Column(

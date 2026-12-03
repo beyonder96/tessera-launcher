@@ -1111,6 +1111,7 @@ class MainViewModel(
             it.copy(
                 isWidgetExpanded = willExpand,
                 isDrawerOpen = if (willExpand) false else it.isDrawerOpen,
+                isSearchExpanded = if (willExpand) false else it.isSearchExpanded,
                 searchQuery = if (willExpand) "" else it.searchQuery
             )
         }
@@ -3131,7 +3132,33 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isOnboardingCompleted = true,
-                isReplayingOnboarding = false
+                isReplayingOnboarding = false,
+                isDrawerOpen = false,
+                isSearchExpanded = false,
+                isFeedOpen = false,
+                isSettingsOpen = false,
+                searchQuery = ""
+            )
+        }
+    }
+
+    fun onSystemHomePressed() {
+        val state = _uiState.value
+        if (state.shouldShowOnboarding) return
+        if (state.isDrawerOpen || state.isSearchExpanded || state.searchQuery.isNotEmpty()) {
+            collapseSearch()
+        }
+        _uiState.update {
+            it.copy(
+                isFeedOpen = false,
+                isSettingsOpen = false,
+                currentSettingsScreen = SettingsSubScreen.MAIN,
+                isNotificationsHubOpen = false,
+                isPhotoStandByOpen = false,
+                isWidgetPickerOpen = false,
+                proUpgradeFeatureName = null,
+                isLockGestureSetupDialogOpen = false,
+                notificationGesturePromptAction = null
             )
         }
     }
@@ -3142,6 +3169,8 @@ class MainViewModel(
                 isSettingsOpen = false,
                 isFeedOpen = false,
                 isDrawerOpen = false,
+                isSearchExpanded = false,
+                searchQuery = "",
                 isReplayingOnboarding = true
             )
         }

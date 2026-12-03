@@ -153,16 +153,6 @@ fun SearchMorphingDock(
         }
     }
 
-    LaunchedEffect(isExpanded) {
-        if (isExpanded) {
-            kotlinx.coroutines.delay(40)
-            try {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            } catch (_: Exception) {}
-        }
-    }
-
     val dockShape = Tessera.shapes.pill
     val buttonShape = Tessera.shapes.full
 

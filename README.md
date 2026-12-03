@@ -61,7 +61,13 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.0)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.1](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.1)
+
+### 🆕 Novidades na v4.3.1
+- 🧭 **Correção Crítica da Tela Inicial & Gestos (Primeiro Uso):**
+  - Corrigido o bug que cancelava o `pointerInput` no meio do arraste quando a gaveta ou painel lateral passavam de `1%`, evitando o travamento visual da gaveta semitransparente e o sumiço do relógio/gestos na Home.
+  - Toque na lupa inicial agora abre diretamente a busca junto à lista de apps (sem tela preta vazia) e retorna ao repouso com transição suave ao pressionar o botão Início do sistema.
+  - Ao concluir o Onboarding (Ato 5), a Home inicia sempre limpa, centralizada e com todos os gestos (↑, →, ↓, ←, dois dedos e 2× toque) responsivos em 120Hz.
 
 ### 🆕 Novidades na v4.3.0
 - 🔐 **Entrar com o Google no Primeiro Acesso (1 Toque):**

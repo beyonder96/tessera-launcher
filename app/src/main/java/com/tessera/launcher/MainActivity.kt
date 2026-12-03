@@ -394,6 +394,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handlePaymentIntent(intent)
+        if (::viewModel.isInitialized && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            viewModel.onSystemHomePressed()
+        }
     }
 
     private fun handlePaymentIntent(intent: Intent?) {
