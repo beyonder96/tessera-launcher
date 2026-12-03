@@ -1,13 +1,13 @@
 package com.tessera.launcher.ui.viewmodel.delegates
 
 import com.tessera.launcher.data.helper.PaymentServiceClient
-import com.tessera.launcher.data.helper.PaymentStatusResult
 import com.tessera.launcher.data.license.LicenseActivationResult
 import com.tessera.launcher.data.license.LicenseManager
 import com.tessera.launcher.data.license.LicenseStatus
 import com.tessera.launcher.data.license.LicenseTier
 import com.tessera.launcher.data.model.CheckoutSession
 import com.tessera.launcher.data.model.LicenseInfo
+import com.tessera.launcher.data.model.PaymentStatusResult
 import com.tessera.launcher.data.model.PlanOption
 import com.tessera.launcher.data.preference.LauncherPreferences
 
