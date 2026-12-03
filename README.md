@@ -61,7 +61,18 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.1.3](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.1.3)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.2.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.2.0)
+
+### 🆕 Novidades na v4.2.0
+- 🔐 **Segurança & Licenciamento Assimétrico (Acesso Aberto):**
+  - Validação offline e de tokens com assinatura assimétrica **ECDSA P-256** (`X.509` embutida) e armazenamento protegido em `SecureVaultPreferences`.
+  - Correção do suporte a **Work Profile** e **Apps Ocultos** preservando `UserHandle` e histórico em background.
+- ⚡ **Fluidez 120Hz & Navegação 1:1:**
+  - Gestos contínuos 1:1 com `VelocityTracker` na gaveta de aplicativos e no painel lateral (`leftScreenMode = "widgets"` padrão para descoberta imediata), com suporte nativo a `PredictiveBackHandler`.
+  - Busca instantânea com normalização de acentos e tolerância a 1 erro de digitação (Damerau-Levenshtein), mantendo segurança contra *auto-launch* acidental.
+  - Otimizações de consumo zero em repouso, cache assíncrono de ícones e `Safe Mode` preventivo para widgets nativos após crashes.
+- 💬 **Canais Oficiais de Feedback & Diagnóstico:**
+  - Envio direto de diagnóstico e relato de bugs via **GitHub Issues** e **WhatsApp** na tela de Transparência e no Modo de Segurança, além do auto-atualizador integrado via GitHub Releases.
 
 ### 🆕 Novidades na v4.1.3
 - ✨ **Dashboard StandBy com Expansão Suave:** os cards (Clima, Agenda, Mídia e Bateria) se alternam expandindo lenta e suavemente para uma versão detalhada (sensação/umidade, próximo evento, controles e progresso de mídia, estado da bateria).
