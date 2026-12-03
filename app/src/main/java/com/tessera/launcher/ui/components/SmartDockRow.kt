@@ -185,7 +185,7 @@ private fun SmartDockItem(
         }
     }
 
-    val imageBitmap: ImageBitmap? = remember(app.bitmap, app.icon) {
+    val imageBitmap: ImageBitmap? = app.iconBitmap ?: remember(app.bitmap, app.icon) {
         app.bitmap?.asImageBitmap() ?: app.icon?.let { safeDrawableToBitmap(it).asImageBitmap() }
     }
 

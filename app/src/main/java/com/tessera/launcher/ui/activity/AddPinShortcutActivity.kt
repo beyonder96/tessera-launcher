@@ -106,86 +106,51 @@ class AddPinShortcutActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        var shortcutId = UUID.randomUUID().toString()
-        var shortcutLabel = "Atalho"
-        var shortcutPackage = "unknown"
-        var shortcutBitmap: Bitmap? = null
-        var isPwa = false
-        var pinItemRequest: LauncherApps.PinItemRequest? = null
-        var shortcutIntentUri: String? = null
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            pinItemRequest = launcherApps?.getPinItemRequest(intent)
-
-            if (pinItemRequest != null && pinItemRequest.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) {
-                val shortcutInfo: ShortcutInfo? = pinItemRequest.shortcutInfo
-                if (shortcutInfo != null) {
-                    shortcutId = shortcutInfo.id
-                    shortcutLabel = shortcutInfo.shortLabel?.toString()
-                        ?: shortcutInfo.longLabel?.toString()
-                        ?: "Atalho"
-                    shortcutPackage = shortcutInfo.activity?.packageName ?: shortcutInfo.`package`
-                    isPwa = shortcutPackage in PinnedShortcutManager.BROWSER_PACKAGES ||
-                            shortcutId.startsWith("http", ignoreCase = true) ||
-                            shortcutId.contains("pwa", ignoreCase = true)
-
-                    val density = resources.displayMetrics.densityDpi
-                    val drawable = try {
-                        launcherApps?.getShortcutBadgedIconDrawable(shortcutInfo, density)
-                            ?: launcherApps?.getShortcutIconDrawable(shortcutInfo, density)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    shortcutBitmap = rasterizeDrawable(drawable)
-                }
-            }
+        val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val pinItemRequest = launcherApps?.getPinItemRequest(intent)
+        val shortcutInfo: ShortcutInfo? = if (
+            pinItemRequest != null &&
+            pinItemRequest.isValid &&
+            pinItemRequest.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT
+        ) {
+            pinItemRequest.shortcutInfo
+        } else {
+            null
         }
 
-        // Suporte a intent extras legado / fallback
-        if (pinItemRequest == null) {
-            val nameExtra = intent.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)
-            val intentExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT, Intent::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT)
-            }
-            val iconExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON, Bitmap::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON)
-            }
-
-            if (!nameExtra.isNullOrBlank()) {
-                shortcutLabel = nameExtra
-                shortcutBitmap = iconExtra
-                shortcutIntentUri = intentExtra?.toUri(Intent.URI_INTENT_SCHEME)
-                shortcutPackage = intentExtra?.`package` ?: intentExtra?.component?.packageName ?: "legacy"
-                isPwa = shortcutPackage in PinnedShortcutManager.BROWSER_PACKAGES ||
-                        shortcutIntentUri?.contains("http") == true
-            } else {
-                // Nenhum dado de atalho encontrado
-                finish()
-                return
-            }
+        if (pinItemRequest == null || shortcutInfo == null) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+            return
         }
+
+        val finalShortcutId = shortcutInfo.id
+        val finalLabel = shortcutInfo.shortLabel?.toString()
+            ?: shortcutInfo.longLabel?.toString()
+            ?: "Atalho"
+        val finalPackage = shortcutInfo.activity?.packageName ?: shortcutInfo.`package`
+        val finalIsPwa = finalPackage in PinnedShortcutManager.BROWSER_PACKAGES ||
+            finalShortcutId.startsWith("http", ignoreCase = true) ||
+            finalShortcutId.contains("pwa", ignoreCase = true)
+
+        val density = resources.displayMetrics.densityDpi
+        val drawable = try {
+            launcherApps.getShortcutBadgedIconDrawable(shortcutInfo, density)
+                ?: launcherApps.getShortcutIconDrawable(shortcutInfo, density)
+        } catch (_: Exception) {
+            null
+        }
+        val finalBitmap = rasterizeDrawable(drawable)
 
         val sourceAppName = try {
-            val appInfo = packageManager.getApplicationInfo(shortcutPackage, 0)
+            val appInfo = packageManager.getApplicationInfo(finalPackage, 0)
             packageManager.getApplicationLabel(appInfo).toString()
         } catch (_: Exception) {
-            shortcutPackage
+            finalPackage
         }
 
         val finalPinRequest = pinItemRequest
-        val finalShortcutId = shortcutId
-        val finalLabel = shortcutLabel
-        val finalPackage = shortcutPackage
-        val finalBitmap = shortcutBitmap
-        val finalIsPwa = isPwa
-        val finalIntentUri = shortcutIntentUri
+        val finalIntentUri: String? = null
 
         setContent {
             AddShortcutDialog(

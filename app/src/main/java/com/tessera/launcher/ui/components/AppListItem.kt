@@ -161,7 +161,7 @@ fun AppListItem(
         label = "app_item_press_scale"
     )
 
-    val imageBitmap: ImageBitmap? = remember(app.bitmap, app.icon) {
+    val imageBitmap: ImageBitmap? = app.iconBitmap ?: remember(app.bitmap, app.icon) {
         app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
     }
 
@@ -266,8 +266,22 @@ fun AppListItem(
                     color = Tessera.palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = if (app.isShortcut) Modifier.weight(1f, fill = false) else Modifier
+                    modifier = if (app.isShortcut || app.isWorkProfile) Modifier.weight(1f, fill = false) else Modifier
                 )
+                if (app.isWorkProfile) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "TRAB",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Tessera.palette.textSecondary,
+                        modifier = Modifier
+                            .background(Tessera.palette.surfaceSubtle, Tessera.shapes.micro)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
                 if (app.isShortcut) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(

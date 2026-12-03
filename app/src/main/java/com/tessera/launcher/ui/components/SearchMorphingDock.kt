@@ -166,47 +166,6 @@ fun SearchMorphingDock(
     val dockShape = Tessera.shapes.pill
     val buttonShape = Tessera.shapes.full
 
-    // Animação Contínua da Luz Branca Pura Especular de IA (Estilo Ativação Nativa de Celular)
-    val infiniteTransition = rememberInfiniteTransition(label = "phone_ai_glow")
-    val aiGlowAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ai_glow_rotation"
-    )
-
-    val aiPulse by infiniteTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ai_glow_pulse"
-    )
-
-    val geminiExpandProgress by animateFloatAsState(
-        targetValue = if (isExpanded && effectiveGeminiGlow) 1f else 0f,
-        animationSpec = Tessera.motion.springSpatial,
-        label = "gemini_expand_progress"
-    )
-
-    val rad = Math.toRadians(aiGlowAngle.toDouble())
-    val cosVal = Math.cos(rad).toFloat()
-    val sinVal = Math.sin(rad).toFloat()
-
-    val aiBorderBrush = remember(aiGlowAngle, isLightMode) {
-        Brush.linearGradient(
-            colors = if (isLightMode) com.tessera.launcher.ui.theme.PhoneAiLightGlowColors
-                     else com.tessera.launcher.ui.theme.PhoneAiWhiteGlowColors,
-            start = Offset(x = 500f * (1f - cosVal), y = 200f * (1f - sinVal)),
-            end = Offset(x = 500f * (1f + cosVal), y = 200f * (1f + sinVal))
-        )
-    }
-
     val opacityFraction = (searchBarOpacity.coerceIn(0, 100) / 100f)
     val shouldUseLiquidGlass = isLiquidGlass || opacityFraction < 0.98f
 
@@ -229,7 +188,29 @@ fun SearchMorphingDock(
         }
     }
 
+    // Só instancia `rememberInfiniteTransition` quando o brilho Gemini está de fato visível!
     val dockBorder = if (effectiveGeminiGlow && isExpanded) {
+        val infiniteTransition = rememberInfiniteTransition(label = "phone_ai_glow")
+        val aiGlowAngle by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "ai_glow_rotation"
+        )
+        val rad = Math.toRadians(aiGlowAngle.toDouble())
+        val cosVal = Math.cos(rad).toFloat()
+        val sinVal = Math.sin(rad).toFloat()
+        val aiBorderBrush = remember(aiGlowAngle, isLightMode) {
+            Brush.linearGradient(
+                colors = if (isLightMode) com.tessera.launcher.ui.theme.PhoneAiLightGlowColors
+                         else com.tessera.launcher.ui.theme.PhoneAiWhiteGlowColors,
+                start = Offset(x = 500f * (1f - cosVal), y = 200f * (1f - sinVal)),
+                end = Offset(x = 500f * (1f + cosVal), y = 200f * (1f + sinVal))
+            )
+        }
         BorderStroke(0.8.dp, aiBorderBrush)
     } else if (shouldUseLiquidGlass) {
         BorderStroke(0.75.dp, appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = opacityFraction))
@@ -563,12 +544,8 @@ fun SearchMorphingDock(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (isLightMode) Color(0x12000000)
-                                            else Color(0x1FFFFFFF)
-                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -576,12 +553,23 @@ fun SearchMorphingDock(
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Limpar busca",
-                                        tint = dockTextPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isLightMode) Color(0x12000000)
+                                                else Color(0x1FFFFFFF)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Limpar busca",
+                                            tint = dockTextPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -589,7 +577,7 @@ fun SearchMorphingDock(
                                 if (showAiAssistant) {
                                     Box(
                                         modifier = Modifier
-                                            .size(32.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -608,10 +596,9 @@ fun SearchMorphingDock(
                                 }
 
                                 if (!isSplit) {
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Box(
                                         modifier = Modifier
-                                            .size(32.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -626,7 +613,7 @@ fun SearchMorphingDock(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Settings,
-                                            contentDescription = "Configurações",
+                                            contentDescription = "Abrir configurações",
                                             tint = dockGearTint,
                                             modifier = Modifier.size(20.dp)
                                         )

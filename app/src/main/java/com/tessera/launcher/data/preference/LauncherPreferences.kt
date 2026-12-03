@@ -20,6 +20,11 @@ class LauncherPreferences(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("tessera_launcher_prefs", Context.MODE_PRIVATE)
+    val secureVault: SecureVaultPreferences = SecureVaultPreferences(context)
+
+    init {
+        migrateLegacySecretsIfNeeded()
+    }
 
     companion object {
         private const val KEY_ENABLED_WIDGETS = "enabled_widgets"
@@ -159,8 +164,9 @@ class LauncherPreferences(context: Context) {
         private const val KEY_SMART_STACK_ROTATE_ENABLED = "smart_stack_rotate_enabled"
         private const val KEY_SCREEN_TIME_WIDGET_ENABLED = "screen_time_widget_enabled"
 
-        // Onboarding
+        // Onboarding & Coachmark
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_FIRST_GESTURE_HINT_DISMISSED = "first_gesture_hint_dismissed"
 
         // Planos & Licença Online (Mercado Pago + Cloudflare Workers)
         private const val KEY_PRO_ACTIVE = "pro_active"
@@ -452,9 +458,25 @@ class LauncherPreferences(context: Context) {
     fun isFilesSearchEnabled(): Boolean = prefs.getBoolean(KEY_SEARCH_FILES, true)
     fun setFilesSearchEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SEARCH_FILES, enabled).apply()
 
-    // Apps Ocultos & PIN
-    fun getHiddenAppsPin(): String = prefs.getString(KEY_HIDDEN_APPS_PIN, "") ?: ""
-    fun setHiddenAppsPin(pin: String) = prefs.edit().putString(KEY_HIDDEN_APPS_PIN, pin).apply()
+    // Apps Ocultos & PIN (PBKDF2-HMAC-SHA256 + Backoff Exponencial)
+    fun hasHiddenAppsPin(): Boolean = secureVault.hasPinConfigured()
+
+    /**
+     * Nunca retorna o PIN em texto puro; retorna marcador mascarado apenas para compatibilidade
+     * de checagens booleanas de existência, enquanto a verificação real ocorre via [verifyHiddenAppsPin].
+     */
+    fun getHiddenAppsPin(): String = if (secureVault.hasPinConfigured()) "••••" else ""
+
+    fun setHiddenAppsPin(pin: String) {
+        secureVault.setPin(pin)
+        prefs.edit().remove(KEY_HIDDEN_APPS_PIN).apply()
+    }
+
+    fun verifyHiddenAppsPin(candidate: String, recordFailureOnMismatch: Boolean = true): Boolean {
+        return secureVault.verifyPin(candidate, recordFailureOnMismatch = recordFailureOnMismatch)
+    }
+
+    fun getPinLockoutRemainingMs(): Long = secureVault.getPinLockoutRemainingMs()
 
     fun getHiddenAppsPackages(): Set<String> = prefs.getStringSet(KEY_HIDDEN_APPS_PACKAGES, emptySet()) ?: emptySet()
     fun setHiddenAppsPackages(pkgs: Set<String>) = prefs.edit().putStringSet(KEY_HIDDEN_APPS_PACKAGES, pkgs).apply()
@@ -566,8 +588,8 @@ class LauncherPreferences(context: Context) {
     fun getThemeMode(): String = prefs.getString(KEY_THEME_MODE, "AMOLED") ?: "AMOLED"
     fun setThemeMode(mode: String) = prefs.edit().putString(KEY_THEME_MODE, mode).apply()
 
-    // Tela Lateral (-1): Feed Social ou Desativado
-    fun getLeftScreenMode(): String = prefs.getString(KEY_LEFT_SCREEN_MODE, "disabled") ?: "disabled"
+    // Tela Lateral (-1): Widgets, Feed Social ou Desativado
+    fun getLeftScreenMode(): String = prefs.getString(KEY_LEFT_SCREEN_MODE, "widgets") ?: "widgets"
     fun setLeftScreenMode(mode: String) = prefs.edit().putString(KEY_LEFT_SCREEN_MODE, mode).apply()
 
     // Feed Social
@@ -684,11 +706,74 @@ class LauncherPreferences(context: Context) {
     fun getAiProvider(): String = prefs.getString("ai_provider", "GROQ") ?: "GROQ"
     fun setAiProvider(provider: String) = prefs.edit().putString("ai_provider", provider).apply()
 
-    fun getGroqApiKey(): String = prefs.getString("groq_api_key", "") ?: ""
-    fun setGroqApiKey(key: String) = prefs.edit().putString("groq_api_key", key.trim().removeSurrounding("\"").removeSurrounding("'")).apply()
+    fun getGroqApiKey(): String = secureVault.getEncryptedString("groq_api_key") ?: ""
+    fun setGroqApiKey(key: String) {
+        val clean = key.trim().removeSurrounding("\"").removeSurrounding("'")
+        secureVault.putEncryptedString("groq_api_key", clean)
+        prefs.edit().remove("groq_api_key").apply()
+    }
 
-    fun getGeminiApiKey(): String = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
-    fun setGeminiApiKey(key: String) = prefs.edit().putString(KEY_GEMINI_API_KEY, key.trim().removeSurrounding("\"").removeSurrounding("'")).apply()
+    fun getGeminiApiKey(): String = secureVault.getEncryptedString(KEY_GEMINI_API_KEY) ?: ""
+    fun setGeminiApiKey(key: String) {
+        val clean = key.trim().removeSurrounding("\"").removeSurrounding("'")
+        secureVault.putEncryptedString(KEY_GEMINI_API_KEY, clean)
+        prefs.edit().remove(KEY_GEMINI_API_KEY).apply()
+    }
+
+    private fun migrateLegacySecretsIfNeeded() {
+        val editor = prefs.edit()
+        var dirty = false
+
+        val legacyPin = prefs.getString(KEY_HIDDEN_APPS_PIN, null)
+        if (!legacyPin.isNullOrBlank()) {
+            if (!secureVault.hasPinConfigured()) {
+                secureVault.setPin(legacyPin)
+            }
+            editor.remove(KEY_HIDDEN_APPS_PIN)
+            dirty = true
+        }
+
+        val legacyGroq = prefs.getString("groq_api_key", null)
+        if (!legacyGroq.isNullOrBlank()) {
+            if (secureVault.getEncryptedString("groq_api_key").isNullOrBlank()) {
+                secureVault.putEncryptedString("groq_api_key", legacyGroq)
+            }
+            editor.remove("groq_api_key")
+            dirty = true
+        }
+
+        val legacyGemini = prefs.getString(KEY_GEMINI_API_KEY, null)
+        if (!legacyGemini.isNullOrBlank()) {
+            if (secureVault.getEncryptedString(KEY_GEMINI_API_KEY).isNullOrBlank()) {
+                secureVault.putEncryptedString(KEY_GEMINI_API_KEY, legacyGemini)
+            }
+            editor.remove(KEY_GEMINI_API_KEY)
+            dirty = true
+        }
+
+        if (prefs.contains(KEY_PRO_ACTIVE) || prefs.contains(KEY_PRO_LICENSE_TOKEN)) {
+            val legacyToken = prefs.getString(KEY_PRO_LICENSE_TOKEN, null)
+            if (!legacyToken.isNullOrBlank() && secureVault.getEncryptedString(KEY_PRO_LICENSE_TOKEN).isNullOrBlank()) {
+                secureVault.putBoolean(KEY_PRO_ACTIVE, prefs.getBoolean(KEY_PRO_ACTIVE, false))
+                secureVault.putEncryptedString(KEY_PRO_PLAN_ID, prefs.getString(KEY_PRO_PLAN_ID, null))
+                secureVault.putEncryptedString(KEY_PRO_EMAIL, prefs.getString(KEY_PRO_EMAIL, null))
+                secureVault.putEncryptedString(KEY_PRO_LICENSE_TOKEN, legacyToken)
+                secureVault.putLong(KEY_PRO_ACTIVATED_AT, prefs.getLong(KEY_PRO_ACTIVATED_AT, 0L))
+                secureVault.putLong(KEY_PRO_EXPIRES_AT, prefs.getLong(KEY_PRO_EXPIRES_AT, 0L))
+            }
+            editor.remove(KEY_PRO_ACTIVE)
+                .remove(KEY_PRO_PLAN_ID)
+                .remove(KEY_PRO_EMAIL)
+                .remove(KEY_PRO_LICENSE_TOKEN)
+                .remove(KEY_PRO_ACTIVATED_AT)
+                .remove(KEY_PRO_EXPIRES_AT)
+            dirty = true
+        }
+
+        if (dirty) {
+            editor.apply()
+        }
+    }
 
     private fun shouldExcludeFromBackup(key: String): Boolean {
         return key in BACKUP_EXCLUDED_KEYS ||
@@ -761,7 +846,7 @@ class LauncherPreferences(context: Context) {
     }
 
     fun getHomeClockStyle(): String {
-        return prefs.getString(KEY_HOME_CLOCK_STYLE, "NONE") ?: "NONE"
+        return prefs.getString(KEY_HOME_CLOCK_STYLE, "MINIMAL") ?: "MINIMAL"
     }
 
     fun setHomeClockStyle(style: String) {
@@ -790,22 +875,36 @@ class LauncherPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
     }
 
+    fun isFirstGestureHintDismissed(): Boolean =
+        prefs.getBoolean(KEY_FIRST_GESTURE_HINT_DISMISSED, false)
+
+    fun setFirstGestureHintDismissed(dismissed: Boolean) {
+        prefs.edit().putBoolean(KEY_FIRST_GESTURE_HINT_DISMISSED, dismissed).apply()
+    }
+
     fun hasAnySavedPreferences(): Boolean = prefs.all.isNotEmpty()
 
     fun resetAppearanceForSafeMode() {
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_FONT_FAMILY_TYPE, "tessera")
             .putString(KEY_CUSTOM_FONT_PATH, "")
             .putBoolean(KEY_SYSTEM_WALLPAPER_ENABLED, false)
             .remove(KEY_CUSTOM_WALLPAPER_PATH)
             .remove("selected_icon_pack")
+            .remove(KEY_HOSTED_WIDGET_IDS)
             .putBoolean(KEY_LIQUID_GLASS_MODE, false)
             .putBoolean(KEY_DRAWER_GLASS_ENABLED, false)
             .putInt(KEY_HOME_WALLPAPER_BLUR, 0)
             .putInt(KEY_HOME_WALLPAPER_DIMMING, 0)
             .putString(KEY_THEME_MODE, "AMOLED")
             .putBoolean(KEY_AMOLED_MODE, true)
-            .apply()
+
+        for (key in prefs.all.keys) {
+            if (key.startsWith("linked_widget_")) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
     }
 
     // Fase 3: Smart Stacks e Tempo de Tela
@@ -885,48 +984,55 @@ class LauncherPreferences(context: Context) {
     }
 
     fun getAllLinkedWidgets(installedPackages: List<String>): Map<String, Int> {
+        val installedSet = installedPackages.toHashSet()
         val result = mutableMapOf<String, Int>()
-        for (pkg in installedPackages) {
-            val id = getAppLinkedWidget(pkg)
-            if (id != null) {
-                result[pkg] = id
+        val prefix = "linked_widget_"
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(prefix) && value is Int && value != -1) {
+                val pkg = key.substring(prefix.length)
+                if (installedSet.isEmpty() || pkg in installedSet) {
+                    result[pkg] = value
+                }
             }
         }
         return result
     }
 
-    // Planos & Licença Online (Mercado Pago + Cloudflare Workers)
+    // Planos & Licença Online (Mercado Pago + Cloudflare Workers — Cofre Cifrado)
     fun getLicenseInfo(): LicenseInfo {
         val raw = LicenseInfo(
-            isProActive = prefs.getBoolean(KEY_PRO_ACTIVE, false),
-            activePlanId = prefs.getString(KEY_PRO_PLAN_ID, null),
-            licensedEmail = prefs.getString(KEY_PRO_EMAIL, null),
-            licenseToken = prefs.getString(KEY_PRO_LICENSE_TOKEN, null),
-            activatedAt = prefs.getLong(KEY_PRO_ACTIVATED_AT, 0L),
-            expiresAt = prefs.getLong(KEY_PRO_EXPIRES_AT, 0L)
+            isProActive = secureVault.getBoolean(KEY_PRO_ACTIVE, false),
+            activePlanId = secureVault.getEncryptedString(KEY_PRO_PLAN_ID),
+            licensedEmail = secureVault.getEncryptedString(KEY_PRO_EMAIL),
+            licenseToken = secureVault.getEncryptedString(KEY_PRO_LICENSE_TOKEN),
+            activatedAt = secureVault.getLong(KEY_PRO_ACTIVATED_AT, 0L),
+            expiresAt = secureVault.getLong(KEY_PRO_EXPIRES_AT, 0L)
         )
-        return if (raw.isCurrentlyValid()) raw else raw.copy(isProActive = false)
+        return if (raw.isCurrentlyValid() && !raw.licenseToken.isNullOrBlank()) {
+            raw
+        } else {
+            raw.copy(isProActive = false)
+        }
     }
 
     fun saveLicenseInfo(info: LicenseInfo) {
-        prefs.edit()
-            .putBoolean(KEY_PRO_ACTIVE, info.isProActive)
-            .putString(KEY_PRO_PLAN_ID, info.activePlanId)
-            .putString(KEY_PRO_EMAIL, info.licensedEmail)
-            .putString(KEY_PRO_LICENSE_TOKEN, info.licenseToken)
-            .putLong(KEY_PRO_ACTIVATED_AT, info.activatedAt)
-            .putLong(KEY_PRO_EXPIRES_AT, info.expiresAt)
-            .apply()
+        secureVault.putBoolean(KEY_PRO_ACTIVE, info.isProActive)
+        secureVault.putEncryptedString(KEY_PRO_PLAN_ID, info.activePlanId)
+        secureVault.putEncryptedString(KEY_PRO_EMAIL, info.licensedEmail)
+        secureVault.putEncryptedString(KEY_PRO_LICENSE_TOKEN, info.licenseToken)
+        secureVault.putLong(KEY_PRO_ACTIVATED_AT, info.activatedAt)
+        secureVault.putLong(KEY_PRO_EXPIRES_AT, info.expiresAt)
     }
 
     fun clearLicenseInfo() {
-        prefs.edit()
-            .remove(KEY_PRO_ACTIVE)
-            .remove(KEY_PRO_PLAN_ID)
-            .remove(KEY_PRO_EMAIL)
-            .remove(KEY_PRO_LICENSE_TOKEN)
-            .remove(KEY_PRO_ACTIVATED_AT)
-            .remove(KEY_PRO_EXPIRES_AT)
-            .apply()
+        secureVault.removeKeys(
+            KEY_PRO_ACTIVE,
+            KEY_PRO_PLAN_ID,
+            KEY_PRO_EMAIL,
+            KEY_PRO_LICENSE_TOKEN,
+            KEY_PRO_ACTIVATED_AT,
+            KEY_PRO_EXPIRES_AT
+        )
     }
 }
+

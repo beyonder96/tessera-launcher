@@ -93,7 +93,7 @@ fun AppPopUpWidgetModal(
     val context = LocalContext.current
     val appWidgetInfo = remember(widgetId) { appWidgetManager?.getAppWidgetInfo(widgetId) }
 
-    val imageBitmap: ImageBitmap? = remember(app.bitmap, app.icon) {
+    val imageBitmap: ImageBitmap? = app.iconBitmap ?: remember(app.bitmap, app.icon) {
         app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
     }
 

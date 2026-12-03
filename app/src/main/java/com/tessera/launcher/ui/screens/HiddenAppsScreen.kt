@@ -110,14 +110,12 @@ private fun canUseBiometrics(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val bm = context.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
             bm?.canAuthenticate(
-                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
             ) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)
         } else {
-            val fm = context.getSystemService(android.hardware.fingerprint.FingerprintManager::class.java)
-            fm?.isHardwareDetected == true && fm.hasEnrolledFingerprints()
+            false
         }
     } catch (_: Exception) {
         false
@@ -131,13 +129,18 @@ private fun triggerBiometricPrompt(
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         try {
-            val prompt = BiometricPrompt.Builder(context)
+            val builder = BiometricPrompt.Builder(context)
                 .setTitle("Apps Ocultos")
                 .setSubtitle("Confirme sua identidade com biometria")
                 .setNegativeButton("Digitar PIN", context.mainExecutor) { _, _ ->
                     onCancelOrFallback()
                 }
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+                )
+            }
+            val prompt = builder.build()
 
             val signal = CancellationSignal()
             prompt.authenticate(signal, context.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -222,21 +225,25 @@ fun HiddenAppsScreen(
 
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    var isUnlocked by remember { mutableStateOf(uiState.hiddenAppsPin.isEmpty() || uiState.isPinUnlocked) }
+    val hasPinConfigured = uiState.hiddenAppsPin.isNotEmpty()
+    var isUnlocked by remember(hasPinConfigured) { mutableStateOf(!hasPinConfigured || uiState.isPinUnlocked) }
     var enteredPin by remember { mutableStateOf("") }
     var newPinInput by remember { mutableStateOf("") }
+    var pendingPackageAfterPinSetup by remember { mutableStateOf<String?>(null) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var pinFeedbackError by remember { mutableStateOf<String?>(null) }
 
     val isBiometricsAvailable = remember(context) { canUseBiometrics(context) }
 
-    LaunchedEffect(isUnlocked, uiState.isBiometricUnlockEnabled) {
-        if (!isUnlocked && uiState.isBiometricUnlockEnabled && uiState.hiddenAppsPin.isNotEmpty() && isBiometricsAvailable) {
+    LaunchedEffect(isUnlocked, uiState.isBiometricUnlockEnabled, hasPinConfigured) {
+        if (!isUnlocked && uiState.isBiometricUnlockEnabled && hasPinConfigured && isBiometricsAvailable) {
             triggerBiometricPrompt(
                 context = context,
                 onSuccess = {
                     isUnlocked = true
-                    viewModel.unlockHiddenAppsWithPin(uiState.hiddenAppsPin)
+                    pinFeedbackError = null
+                    viewModel.unlockHiddenAppsWithBiometrics()
                 },
                 onCancelOrFallback = { }
             )
@@ -365,12 +372,13 @@ fun HiddenAppsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
                 BasicTextField(
                     value = enteredPin,
-                    onValueChange = {
-                        if (it.length <= 6) {
-                            enteredPin = it
-                            if (it == uiState.hiddenAppsPin) {
+                    onValueChange = { candidate ->
+                        if (candidate.length <= 6 && candidate.all { it.isDigit() }) {
+                            enteredPin = candidate
+                            pinFeedbackError = null
+                            if (candidate.length >= 4 && viewModel.checkHiddenAppsPinSilent(candidate)) {
                                 isUnlocked = true
-                                viewModel.unlockHiddenAppsWithPin(it)
+                                viewModel.unlockHiddenAppsWithPin(candidate)
                             }
                         }
                     },
@@ -378,11 +386,20 @@ fun HiddenAppsScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            if (enteredPin == uiState.hiddenAppsPin) {
+                            val lockoutSec = viewModel.getPinLockoutRemainingSeconds()
+                            if (lockoutSec > 0) {
+                                pinFeedbackError = "Muitas tentativas. Aguarde ${lockoutSec}s."
+                            } else if (viewModel.unlockHiddenAppsWithPin(enteredPin)) {
                                 isUnlocked = true
-                                viewModel.unlockHiddenAppsWithPin(enteredPin)
+                                pinFeedbackError = null
                             } else {
-                                Toast.makeText(context, "PIN incorreto", Toast.LENGTH_SHORT).show()
+                                val nextLockout = viewModel.getPinLockoutRemainingSeconds()
+                                pinFeedbackError = if (nextLockout > 0) {
+                                    "Bloqueado temporariamente por ${nextLockout}s."
+                                } else {
+                                    "PIN incorreto."
+                                }
+                                enteredPin = ""
                             }
                         }
                     ),
@@ -394,7 +411,17 @@ fun HiddenAppsScreen(
                         .padding(vertical = 12.dp, horizontal = 16.dp)
                 )
 
-                if (isBiometricsAvailable) {
+                pinFeedbackError?.let { msg ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFEF5350),
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (isBiometricsAvailable && uiState.isBiometricUnlockEnabled) {
                     Spacer(modifier = Modifier.height(28.dp))
                     Row(
                         modifier = Modifier
@@ -405,7 +432,8 @@ fun HiddenAppsScreen(
                                     context = context,
                                     onSuccess = {
                                         isUnlocked = true
-                                        viewModel.unlockHiddenAppsWithPin(uiState.hiddenAppsPin)
+                                        pinFeedbackError = null
+                                        viewModel.unlockHiddenAppsWithBiometrics()
                                     },
                                     onCancelOrFallback = { }
                                 )
@@ -429,6 +457,18 @@ fun HiddenAppsScreen(
                 }
             }
         } else {
+            val onRequestToggleHide: (String) -> Unit = { pkg ->
+                viewModel.requirePro("Apps Ocultos") {
+                    val isCurrentlyHidden = uiState.hiddenAppsPackages.contains(pkg)
+                    if (!isCurrentlyHidden && !hasPinConfigured) {
+                        pendingPackageAfterPinSetup = pkg
+                        showSetPinDialog = true
+                    } else {
+                        viewModel.toggleHiddenApp(pkg)
+                    }
+                }
+            }
+
             // Seção de Acesso Rápido aos Apps já Ocultos
             if (hiddenApps.isNotEmpty()) {
                 Column(
@@ -458,8 +498,10 @@ fun HiddenAppsScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            items(hiddenApps, key = { "quick_${it.packageName}" }) { app ->
-                                val bitmap = remember(app.icon) { drawableToBitmap(app.icon) }
+                            items(hiddenApps, key = { "quick_${it.uniqueKey}" }) { app ->
+                                val imgBitmap = app.iconBitmap ?: remember(app.bitmap, app.icon) {
+                                    app.bitmap?.asImageBitmap() ?: drawableToBitmap(app.icon)?.asImageBitmap()
+                                }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
@@ -467,13 +509,13 @@ fun HiddenAppsScreen(
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                            onClick = { viewModel.launchApp(app.packageName) }
+                                            onClick = { viewModel.launchApp(app) }
                                         )
                                 ) {
                                     Box(contentAlignment = Alignment.TopEnd) {
-                                        if (bitmap != null) {
+                                        if (imgBitmap != null) {
                                             Image(
-                                                bitmap = bitmap.asImageBitmap(),
+                                                bitmap = imgBitmap,
                                                 contentDescription = app.label,
                                                 modifier = Modifier
                                                     .size(44.dp)
@@ -499,11 +541,7 @@ fun HiddenAppsScreen(
                                                 .size(16.dp)
                                                 .clip(CircleShape)
                                                 .background(Color(0xFFEF5350))
-                                                .clickable {
-                                                    viewModel.requirePro("Apps Ocultos") {
-                                                        viewModel.toggleHiddenApp(app.packageName)
-                                                    }
-                                                },
+                                                .clickable { onRequestToggleHide(app.packageName) },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
@@ -604,7 +642,7 @@ fun HiddenAppsScreen(
                     color = tertiaryTextColor
                 )
                 Text(
-                    text = if (uiState.hiddenAppsPin.isEmpty()) "Definir PIN" else "Alterar PIN",
+                    text = if (!hasPinConfigured) "Definir PIN" else "Alterar PIN",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (isLight) uiState.activeAccentColor else Color.White,
                     modifier = Modifier
@@ -615,7 +653,7 @@ fun HiddenAppsScreen(
             }
 
             // Alternador de Biometria
-            if (isBiometricsAvailable && uiState.hiddenAppsPin.isNotEmpty()) {
+            if (isBiometricsAvailable && hasPinConfigured) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -663,20 +701,22 @@ fun HiddenAppsScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
                 LazyColumn(modifier = Modifier.fillMaxSize().padding(vertical = 4.dp)) {
-                    items(filteredApps, key = { it.packageName }) { app ->
+                    items(filteredApps, key = { it.uniqueKey }) { app ->
                         val isHidden = uiState.hiddenAppsPackages.contains(app.packageName)
-                        val bitmap = remember(app.icon) { drawableToBitmap(app.icon) }
+                        val imgBitmap = app.iconBitmap ?: remember(app.bitmap, app.icon) {
+                            app.bitmap?.asImageBitmap() ?: drawableToBitmap(app.icon)?.asImageBitmap()
+                        }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.requirePro("Apps Ocultos") { viewModel.toggleHiddenApp(app.packageName) } }
+                                .clickable { onRequestToggleHide(app.packageName) }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (bitmap != null) {
+                            if (imgBitmap != null) {
                                 Image(
-                                    bitmap = bitmap.asImageBitmap(),
+                                    bitmap = imgBitmap,
                                     contentDescription = app.label,
                                     modifier = Modifier
                                         .size(38.dp)
@@ -712,7 +752,7 @@ fun HiddenAppsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isHidden) "Oculto (visível apenas com PIN)" else app.packageName,
+                                    text = if (isHidden) "Oculto (notificações e ícone protegidos)" else app.packageName,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
                                     color = if (isHidden) Color(0xFFEF5350) else secondaryTextColor,
                                     maxLines = 1,
@@ -722,9 +762,7 @@ fun HiddenAppsScreen(
 
                             Switch(
                                 checked = isHidden,
-                                onCheckedChange = {
-                                    viewModel.requirePro("Apps Ocultos") { viewModel.toggleHiddenApp(app.packageName) }
-                                },
+                                onCheckedChange = { onRequestToggleHide(app.packageName) },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = if (isLight) Color(0xFFF7F4EB) else Color.Black,
                                     checkedTrackColor = uiState.activeAccentColor,
@@ -741,7 +779,10 @@ fun HiddenAppsScreen(
     }
 
     if (showSetPinDialog) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { showSetPinDialog = false }) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = {
+            pendingPackageAfterPinSetup = null
+            showSetPinDialog = false
+        }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = cardBackground,
@@ -760,7 +801,7 @@ fun HiddenAppsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Digite um PIN numérico (4 a 6 dígitos). Digitar esse PIN na barra de busca revelará os apps ocultos.",
+                        text = "Defina um PIN numérico (4 a 6 dígitos) para proteger seus aplicativos ocultos e suas notificações.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = secondaryTextColor,
                         textAlign = TextAlign.Center
@@ -769,7 +810,7 @@ fun HiddenAppsScreen(
 
                     BasicTextField(
                         value = newPinInput,
-                        onValueChange = { if (it.length <= 6) newPinInput = it },
+                        onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) newPinInput = it },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         textStyle = TextStyle(color = primaryTextColor, fontSize = 22.sp, textAlign = TextAlign.Center, letterSpacing = 6.sp),
@@ -794,6 +835,7 @@ fun HiddenAppsScreen(
                                 .height(44.dp)
                                 .clickable {
                                     newPinInput = ""
+                                    pendingPackageAfterPinSetup = null
                                     showSetPinDialog = false
                                 }
                         ) {
@@ -811,8 +853,14 @@ fun HiddenAppsScreen(
                                 .clickable {
                                     if (newPinInput.length in 4..6) {
                                         viewModel.setHiddenAppsPin(newPinInput)
+                                        isUnlocked = true
+                                        pendingPackageAfterPinSetup?.let { pkg ->
+                                            viewModel.toggleHiddenApp(pkg)
+                                        }
+                                        pendingPackageAfterPinSetup = null
+                                        newPinInput = ""
                                         showSetPinDialog = false
-                                        Toast.makeText(context, "PIN salvo com sucesso", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "PIN criptografado salvo com sucesso", Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(context, "O PIN deve ter de 4 a 6 dígitos", Toast.LENGTH_SHORT).show()
                                     }

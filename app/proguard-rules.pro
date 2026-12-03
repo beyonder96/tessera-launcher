@@ -8,9 +8,6 @@
 -keep class com.tessera.launcher.data.service.** { *; }
 -keep class com.tessera.launcher.data.helper.TesseraCrashHandler { *; }
 
-# Licenciamento offline e integridade criptográfica
--keep class com.tessera.launcher.data.license.** { *; }
-
 # BuildConfig do aplicativo
 -keep class com.tessera.launcher.BuildConfig { *; }
 

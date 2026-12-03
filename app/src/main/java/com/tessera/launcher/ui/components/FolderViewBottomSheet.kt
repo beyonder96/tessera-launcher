@@ -209,10 +209,10 @@ fun FolderViewBottomSheet(
                 ) {
                     items(
                         items = folderApps,
-                        key = { it.packageName }
+                        key = { it.uniqueKey }
                     ) { app ->
-                        val imageBitmap = remember(app.icon) {
-                            app.icon?.let { drawableToBitmap(it).asImageBitmap() }
+                        val imageBitmap = app.iconBitmap ?: remember(app.bitmap, app.icon) {
+                            app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
                         }
 
                         Column(

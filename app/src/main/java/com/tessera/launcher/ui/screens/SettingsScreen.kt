@@ -1,9 +1,13 @@
 package com.tessera.launcher.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -44,18 +48,23 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
@@ -96,7 +105,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tessera.launcher.BuildConfig
 import com.tessera.launcher.R
+import com.tessera.launcher.data.helper.TesseraCrashHandler
+import com.tessera.launcher.data.license.BillingConfig
 import com.tessera.launcher.ui.components.AppleProSettingsBanner
 import com.tessera.launcher.ui.components.LanguageBottomSheet
 import com.tessera.launcher.ui.components.ModernSearchIcon
@@ -1196,6 +1208,122 @@ fun SettingsScreen(
                         else
                             "Checar novas versões do Launcher no GitHub.",
                         onClick = { viewModel.checkForLauncherUpdates(force = true, userInitiated = true) },
+                        isLight = isLight
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // CATEGORIA 5: FEEDBACK & SUPORTE (ACESSO ABERTO)
+            SectionHeader(title = "FEEDBACK & SUPORTE (ACESSO ABERTO)", color = secondaryTextColor)
+
+            val appVersionName = remember { runCatching { BuildConfig.VERSION_NAME }.getOrDefault("4.2.0") }
+            val appVersionCode = remember { runCatching { BuildConfig.VERSION_CODE }.getOrDefault(76) }
+
+            Surface(
+                shape = SettingsCardShape,
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsItemRow(
+                        icon = Icons.Outlined.BugReport,
+                        title = "Enviar Feedback / Reportar Bug",
+                        subtitle = "Abre GitHub Issues pré-preenchido com versão e modelo.",
+                        onClick = {
+                            val issueUrl = BillingConfig.buildGitHubIssueUrl(
+                                versionName = appVersionName,
+                                versionCode = appVersionCode,
+                                sdkInt = Build.VERSION.SDK_INT,
+                                deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                                crashSummary = TesseraCrashHandler.getLastCrashReport(context)
+                            )
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            }
+                        },
+                        isLight = isLight
+                    )
+
+                    if (BillingConfig.isWhatsAppConfigured()) {
+                        ItemDivider(isLight = isLight)
+                        SettingsItemRow(
+                            icon = Icons.Outlined.SupportAgent,
+                            title = "Suporte Direto (WhatsApp)",
+                            subtitle = "+55 11 99182-5388 • Dúvidas, sugestões e contato rápido.",
+                            onClick = {
+                                val waUrl = BillingConfig.buildWhatsAppSupportUrl(
+                                    "v$appVersionName (${Build.MODEL}, Android ${Build.VERSION.RELEASE})"
+                                )
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    })
+                                }
+                            },
+                            isLight = isLight
+                        )
+                    }
+
+                    if (BillingConfig.isTelegramConfigured()) {
+                        ItemDivider(isLight = isLight)
+                        SettingsItemRow(
+                            icon = Icons.Outlined.Forum,
+                            title = "Comunidade no Telegram",
+                            subtitle = "Acompanhe atualizações e envie sugestões.",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(BillingConfig.COMMUNITY_TELEGRAM_URL)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            isLight = isLight
+                        )
+                    }
+
+                    if (BillingConfig.isEmailConfigured()) {
+                        ItemDivider(isLight = isLight)
+                        SettingsItemRow(
+                            icon = Icons.Outlined.Email,
+                            title = "Contato por E-mail",
+                            subtitle = BillingConfig.SUPPORT_EMAIL.orEmpty(),
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${BillingConfig.SUPPORT_EMAIL}")).apply {
+                                            putExtra(Intent.EXTRA_SUBJECT, "Tessera Launcher v$appVersionName — Feedback")
+                                        }
+                                    )
+                                }
+                            },
+                            isLight = isLight
+                        )
+                    }
+
+                    ItemDivider(isLight = isLight)
+                    SettingsItemRow(
+                        icon = Icons.Outlined.ContentCopy,
+                        title = "Copiar Diagnóstico Local",
+                        subtitle = "Copia versão, dispositivo e eventual registro de erro.",
+                        onClick = {
+                            val report = TesseraCrashHandler.buildDiagnosticReport(
+                                context = context,
+                                versionName = appVersionName,
+                                versionCode = appVersionCode,
+                                installedAppsCount = uiState.allInstalledApps.size,
+                                themeMode = uiState.themeMode
+                            )
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Tessera Diagnostic", report))
+                            Toast.makeText(context, "Diagnóstico copiado!", Toast.LENGTH_SHORT).show()
+                        },
                         isLight = isLight
                     )
                 }

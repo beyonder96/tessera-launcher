@@ -1,8 +1,11 @@
 package com.tessera.launcher.data.model
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Modelo unificado de matéria para o Feed de Notícias RSS.
  */
+@Immutable
 data class FeedPost(
     val id: String,
     val source: FeedSource = FeedSource.NEWS,

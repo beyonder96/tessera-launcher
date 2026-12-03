@@ -1,11 +1,11 @@
 package com.tessera.launcher.data.repository
 
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -13,9 +13,15 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
+import android.os.UserHandle
 import android.os.UserManager
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import com.tessera.launcher.data.helper.AppIconCache
 import com.tessera.launcher.data.helper.IconPackHelper
+import com.tessera.launcher.data.helper.PinnedShortcutManager
 import com.tessera.launcher.data.model.AppInfo
+import com.tessera.launcher.data.model.PinnedShortcutInfo
 import com.tessera.launcher.ui.state.AppShortcutItem
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -31,14 +37,11 @@ import java.util.Locale
 class AppRepository(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    val iconPackHelper: IconPackHelper = IconPackHelper(context)
+    val iconPackHelper: IconPackHelper = IconPackHelper(context),
+    private val iconCache: AppIconCache = AppIconCache(context)
 ) {
     private fun rasterizeDrawable(drawable: Drawable?, targetSize: Int = 120): Bitmap? {
         if (drawable == null) return null
-        // Tratar ícones adaptativos do Android O (8.0+) desconstruindo as camadas background e foreground.
-        // Isso evita que a máscara circular padrão do sistema / OEM (One UI, Pixel, etc.) seja queimada
-        // no bitmap final com cantos transparentes, permitindo que as formas (Quadrado, Retângulo, etc.)
-        // selecionadas pelo usuário no Tessera funcionem perfeitamente.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable) {
             return try {
                 val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
@@ -86,102 +89,104 @@ class AppRepository(
         }
     }
 
+    /**
+     * Carrega 100% dos aplicativos instalados (Pessoal + Work Profile / Espaço Privado),
+     * sem excluir `hiddenPackages` na camada de repositório para que Apps Ocultos permaneçam
+     * gerenciáveis e desbloqueáveis após reinicializações.
+     */
     suspend fun loadApps(
         iconPackPackage: String? = null,
         customIcons: Map<String, String> = emptyMap(),
-        hiddenPackages: Set<String> = emptySet()
+        @Suppress("UNUSED_PARAMETER") hiddenPackages: Set<String> = emptySet()
     ): List<AppInfo> = withContext(ioDispatcher) {
         val appsList = mutableListOf<AppInfo>()
         val packageManager = context.packageManager
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        val myUser = Process.myUserHandle()
+        val profiles = userManager?.userProfiles ?: listOf(myUser)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
-            val profiles = userManager?.userProfiles ?: listOf(Process.myUserHandle())
+        for (profile in profiles) {
+            val userSerial = userManager?.getSerialNumberForUser(profile) ?: 0L
+            val isWork = profile != myUser
+            val activityList = launcherApps?.getActivityList(null, profile) ?: emptyList()
 
-            for (profile in profiles) {
-                val activityList = launcherApps?.getActivityList(null, profile) ?: emptyList()
-                for (activity in activityList) {
-                    val pkgName = activity.applicationInfo.packageName
-                    if (pkgName == context.packageName) continue // Não listar o próprio launcher
-                    if (hiddenPackages.contains(pkgName)) continue // Ocultar apps protegidos
+            for (activity in activityList) {
+                val pkgName = activity.applicationInfo.packageName
+                if (pkgName == context.packageName && !isWork) continue
 
-                    val label = activity.label.toString()
-                    val defaultIcon = try {
-                        activity.getIcon(0) ?: activity.getBadgedIcon(0)
-                    } catch (_: Exception) {
-                        try {
-                            activity.getBadgedIcon(0)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-
-                    // Prioridade do ícone: 1. Ícone customizado individual, 2. Icon Pack global, 3. Padrão
-                    val customPack = customIcons[pkgName]?.substringBefore(":::")
-                    val customIcon = if (!customPack.isNullOrBlank()) iconPackHelper.getIconForApp(pkgName, activity.name, customPack) else null
-                    val packIcon = if (!iconPackPackage.isNullOrBlank()) iconPackHelper.getIconForApp(pkgName, activity.name, iconPackPackage) else null
-                    val icon = customIcon ?: packIcon ?: defaultIcon
-                    val iconBitmap = rasterizeDrawable(icon)
-
-                    appsList.add(
-                        AppInfo(
-                            label = label,
-                            packageName = pkgName,
-                            activityName = activity.name,
-                            icon = icon,
-                            bitmap = iconBitmap
-                        )
-                    )
-                }
-            }
-        } else {
-            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val resolveInfos = packageManager.queryIntentActivities(mainIntent, 0)
-            for (resolveInfo in resolveInfos) {
-                val pkgName = resolveInfo.activityInfo.packageName
-                if (pkgName == context.packageName) continue
-                if (hiddenPackages.contains(pkgName)) continue
-
-                val label = resolveInfo.loadLabel(packageManager).toString()
-                val defaultIcon = try {
-                    resolveInfo.loadIcon(packageManager)
-                } catch (_: Exception) {
-                    null
-                }
+                val label = activity.label.toString()
                 val customPack = customIcons[pkgName]?.substringBefore(":::")
-                val customIcon = if (!customPack.isNullOrBlank()) iconPackHelper.getIconForApp(pkgName, resolveInfo.activityInfo.name, customPack) else null
-                val packIcon = if (!iconPackPackage.isNullOrBlank()) iconPackHelper.getIconForApp(pkgName, resolveInfo.activityInfo.name, iconPackPackage) else null
-                val icon = customIcon ?: packIcon ?: defaultIcon
-                val iconBitmap = rasterizeDrawable(icon)
+                val effectivePack = when {
+                    !customPack.isNullOrBlank() -> "custom:$customPack"
+                    !iconPackPackage.isNullOrBlank() -> "pack:$iconPackPackage"
+                    else -> "default"
+                }
+
+                val lastUpdateTime = runCatching {
+                    packageManager.getPackageInfo(pkgName, 0).lastUpdateTime
+                }.getOrDefault(0L)
+
+                val cacheKey = iconCache.buildCacheKey(
+                    packageName = pkgName,
+                    activityName = activity.name,
+                    userSerial = userSerial,
+                    lastUpdateTime = lastUpdateTime,
+                    activePack = effectivePack
+                )
+
+                val cachedImageBitmap = iconCache.get(cacheKey) ?: run {
+                    val customIcon = if (!customPack.isNullOrBlank()) {
+                        iconPackHelper.getIconForApp(pkgName, activity.name, customPack)
+                    } else null
+                    val packIcon = if (customIcon == null && !iconPackPackage.isNullOrBlank()) {
+                        iconPackHelper.getIconForApp(pkgName, activity.name, iconPackPackage)
+                    } else null
+                    val defaultIcon = if (customIcon == null && packIcon == null) {
+                        try {
+                            if (isWork) {
+                                activity.getBadgedIcon(0)
+                            } else {
+                                activity.getIcon(0) ?: activity.getBadgedIcon(0)
+                            }
+                        } catch (_: Exception) {
+                            runCatching { activity.getBadgedIcon(0) }.getOrNull()
+                        }
+                    } else null
+
+                    val chosenDrawable = customIcon ?: packIcon ?: defaultIcon
+                    val rasterized = rasterizeDrawable(chosenDrawable)
+                    rasterized?.let { iconCache.put(cacheKey, it) }
+                }
 
                 appsList.add(
                     AppInfo(
                         label = label,
                         packageName = pkgName,
-                        activityName = resolveInfo.activityInfo.name,
-                        icon = icon,
-                        bitmap = iconBitmap
+                        activityName = activity.name,
+                        icon = null,
+                        bitmap = null,
+                        iconBitmap = cachedImageBitmap,
+                        userSerialNumber = userSerial,
+                        isWorkProfile = isWork
                     )
                 )
             }
         }
 
         // Carrega PWAs e atalhos fixados do PinnedShortcutManager
-        val pinnedManager = com.tessera.launcher.data.helper.PinnedShortcutManager.getInstance(context)
+        val pinnedManager = PinnedShortcutManager.getInstance(context)
         val pinnedShortcuts = pinnedManager.getPinnedShortcuts()
         for (shortcut in pinnedShortcuts) {
             val cachedBitmap = pinnedManager.getShortcutIcon(shortcut.iconFileName)
-            val iconDrawable = cachedBitmap?.let { BitmapDrawable(context.resources, it) }
             appsList.add(
                 AppInfo(
                     label = shortcut.label,
                     packageName = shortcut.packageName,
                     activityName = "",
-                    icon = iconDrawable,
-                    bitmap = cachedBitmap,
+                    icon = null,
+                    bitmap = null,
+                    iconBitmap = cachedBitmap?.takeIf { !it.isRecycled }?.asImageBitmap(),
                     isShortcut = true,
                     shortcutId = shortcut.id,
                     shortcutIntentUri = shortcut.intentUri
@@ -190,69 +195,65 @@ class AppRepository(
         }
 
         // Sincroniza com atalhos fixados do sistema via LauncherApps se disponíveis
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            if (launcherApps?.hasShortcutHostPermission() == true) {
-                try {
-                    val query = LauncherApps.ShortcutQuery().apply {
-                        setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-                    }
-                    val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
-                    val profiles = userManager?.userProfiles ?: listOf(Process.myUserHandle())
-                    for (profile in profiles) {
-                        val systemPinned = launcherApps.getShortcuts(query, profile) ?: emptyList()
-                        for (shortcut in systemPinned) {
-                            val id = shortcut.id
-                            val pkg = shortcut.activity?.packageName ?: shortcut.`package`
-                            if (appsList.none { it.isShortcut && it.shortcutId == id && it.packageName == pkg }) {
-                                val label = shortcut.shortLabel?.toString() ?: shortcut.longLabel?.toString() ?: id
-                                val iconDrawable = try {
-                                    launcherApps.getShortcutBadgedIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
-                                        ?: launcherApps.getShortcutIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
-                                } catch (_: Exception) {
-                                    null
-                                }
-                                val iconBitmap = rasterizeDrawable(iconDrawable)
-                                val savedIconName = iconBitmap?.let { bmp ->
-                                    pinnedManager.saveShortcutIcon(id, bmp)
-                                }
-                                val isPwa = pkg in com.tessera.launcher.data.helper.PinnedShortcutManager.BROWSER_PACKAGES
-                                pinnedManager.saveShortcutMetadataOnly(
-                                    com.tessera.launcher.data.model.PinnedShortcutInfo(
-                                        id = id,
-                                        packageName = pkg,
-                                        label = label,
-                                        iconFileName = savedIconName,
-                                        isPwa = isPwa
-                                    )
-                                )
-                                appsList.add(
-                                    AppInfo(
-                                        label = label,
-                                        packageName = pkg,
-                                        activityName = "",
-                                        icon = iconDrawable,
-                                        bitmap = iconBitmap,
-                                        isShortcut = true,
-                                        shortcutId = id
-                                    )
-                                )
+        if (launcherApps?.hasShortcutHostPermission() == true) {
+            try {
+                val query = LauncherApps.ShortcutQuery().apply {
+                    setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                }
+                for (profile in profiles) {
+                    val userSerial = userManager?.getSerialNumberForUser(profile) ?: 0L
+                    val isWork = profile != myUser
+                    val systemPinned = launcherApps.getShortcuts(query, profile) ?: emptyList()
+                    for (shortcut in systemPinned) {
+                        val id = shortcut.id
+                        val pkg = shortcut.activity?.packageName ?: shortcut.`package`
+                        if (appsList.none { it.isShortcut && it.shortcutId == id && it.packageName == pkg }) {
+                            val label = shortcut.shortLabel?.toString() ?: shortcut.longLabel?.toString() ?: id
+                            val iconDrawable = try {
+                                launcherApps.getShortcutBadgedIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
+                                    ?: launcherApps.getShortcutIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
+                            } catch (_: Exception) {
+                                null
                             }
+                            val iconBitmap = rasterizeDrawable(iconDrawable)
+                            val savedIconName = iconBitmap?.let { bmp ->
+                                pinnedManager.saveShortcutIcon(id, bmp)
+                            }
+                            val isPwa = pkg in PinnedShortcutManager.BROWSER_PACKAGES
+                            pinnedManager.saveShortcutMetadataOnly(
+                                PinnedShortcutInfo(
+                                    id = id,
+                                    packageName = pkg,
+                                    label = label,
+                                    iconFileName = savedIconName,
+                                    isPwa = isPwa
+                                )
+                            )
+                            appsList.add(
+                                AppInfo(
+                                    label = label,
+                                    packageName = pkg,
+                                    activityName = "",
+                                    icon = null,
+                                    bitmap = null,
+                                    iconBitmap = iconBitmap?.takeIf { !it.isRecycled }?.asImageBitmap(),
+                                    userSerialNumber = userSerial,
+                                    isWorkProfile = isWork,
+                                    isShortcut = true,
+                                    shortcutId = id
+                                )
+                            )
                         }
                     }
-                } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
             }
         }
 
-        // Ordenação alfabética natural respeitando acentos e locale:
-        // Letras (A..Z) primeiro, seguidas por símbolos e números ('#') no final,
-        // perfeitamente alinhado com o AlphabetScroller (A..Z + #)
         val collator = Collator.getInstance(Locale.getDefault()).apply {
             strength = Collator.PRIMARY
         }
-        appsList.distinctBy {
-            if (it.isShortcut) "shortcut:${it.packageName}:${it.shortcutId ?: it.label}" else "app:${it.packageName}"
-        }
+        appsList.distinctBy { it.uniqueKey }
             .sortedWith { a, b ->
                 val aIsLetter = a.firstLetter in 'A'..'Z'
                 val bIsLetter = b.firstLetter in 'A'..'Z'
@@ -264,12 +265,6 @@ class AppRepository(
             }
     }
 
-    /**
-     * Observa mudanças nos aplicativos instalados/desinstalados/atualizados e atalhos fixados
-     * emitindo uma nova lista automaticamente via BroadcastReceiver e LauncherApps.Callback.
-     * Os lambdas fornecedores garantem que o pacote de ícones e customizações mais recentes
-     * sejam sempre lidos dinamicamente, evitando que o pacote de ícones seja perdido após atualizações.
-     */
     fun observeApps(
         getIconPackPackage: () -> String?,
         getCustomIcons: () -> Map<String, String> = { emptyMap() },
@@ -278,33 +273,11 @@ class AppRepository(
         suspend fun fetchCurrentApps(): List<AppInfo> {
             val pack = getIconPackPackage()
             val custom = getCustomIcons()
-            val hidden = getHiddenPackages()
-            return loadApps(pack, custom, hidden)
+            return loadApps(pack, custom, getHiddenPackages())
         }
 
-        // Envia carga inicial
         launch(ioDispatcher) {
             trySend(fetchCurrentApps())
-        }
-
-        val packageChangeReceiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                val action = intent?.action
-                if (action == Intent.ACTION_PACKAGE_ADDED ||
-                    action == Intent.ACTION_PACKAGE_REMOVED ||
-                    action == Intent.ACTION_PACKAGE_CHANGED
-                ) {
-                    val changedPkg = intent.data?.schemeSpecificPart
-                    val currentPack = getIconPackPackage()
-                    // Se o próprio pacote de ícones ativo foi atualizado/reinstalado, invalida o cache
-                    if (changedPkg != null && changedPkg == currentPack) {
-                        iconPackHelper.invalidateCache()
-                    }
-                    launch(ioDispatcher) {
-                        trySend(fetchCurrentApps())
-                    }
-                }
-            }
         }
 
         val shortcutChangeReceiver = object : BroadcastReceiver() {
@@ -315,76 +288,66 @@ class AppRepository(
             }
         }
 
-        val packageFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
-            addDataScheme("package")
-        }
-
         val shortcutFilter = IntentFilter().apply {
-            addAction(com.tessera.launcher.data.helper.PinnedShortcutManager.ACTION_SHORTCUTS_CHANGED)
+            addAction(PinnedShortcutManager.ACTION_SHORTCUTS_CHANGED)
         }
 
-        androidx.core.content.ContextCompat.registerReceiver(
-            context,
-            packageChangeReceiver,
-            packageFilter,
-            androidx.core.content.ContextCompat.RECEIVER_EXPORTED
-        )
-
-        androidx.core.content.ContextCompat.registerReceiver(
+        ContextCompat.registerReceiver(
             context,
             shortcutChangeReceiver,
             shortcutFilter,
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         var launcherAppsCallback: LauncherApps.Callback? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            val cb = object : LauncherApps.Callback() {
-                override fun onPackageAdded(packageName: String?, user: android.os.UserHandle?) {
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
-                override fun onPackageRemoved(packageName: String?, user: android.os.UserHandle?) {
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
-                override fun onPackageChanged(packageName: String?, user: android.os.UserHandle?) {
-                    val currentPack = getIconPackPackage()
-                    if (packageName != null && packageName == currentPack) {
-                        iconPackHelper.invalidateCache()
-                    }
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
-                override fun onPackagesAvailable(packageNames: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) {
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
-                override fun onPackagesUnavailable(packageNames: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) {
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
-                override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<android.content.pm.ShortcutInfo>, user: android.os.UserHandle) {
-                    launch(ioDispatcher) { trySend(fetchCurrentApps()) }
-                }
+        val cb = object : LauncherApps.Callback() {
+            override fun onPackageAdded(packageName: String?, user: UserHandle?) {
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
             }
-            try {
-                launcherApps?.registerCallback(cb)
-                launcherAppsCallback = cb
-            } catch (_: Exception) {}
+
+            override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
+            }
+
+            override fun onPackageChanged(packageName: String?, user: UserHandle?) {
+                val currentPack = getIconPackPackage()
+                if (packageName != null && packageName == currentPack) {
+                    iconPackHelper.invalidateCache()
+                    iconCache.clearAll()
+                }
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
+            }
+
+            override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
+            }
+
+            override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
+            }
+
+            override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<android.content.pm.ShortcutInfo>, user: UserHandle) {
+                launch(ioDispatcher) { trySend(fetchCurrentApps()) }
+            }
+        }
+
+        try {
+            launcherApps?.registerCallback(cb)
+            launcherAppsCallback = cb
+        } catch (_: Exception) {
         }
 
         awaitClose {
             try {
-                context.unregisterReceiver(packageChangeReceiver)
-            } catch (_: IllegalArgumentException) {}
-            try {
                 context.unregisterReceiver(shortcutChangeReceiver)
-            } catch (_: IllegalArgumentException) {}
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && launcherAppsCallback != null) {
+            } catch (_: IllegalArgumentException) {
+            }
+            if (launcherAppsCallback != null) {
                 try {
-                    val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
                     launcherApps?.unregisterCallback(launcherAppsCallback)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             }
         }
     }.flowOn(ioDispatcher)
@@ -399,6 +362,23 @@ class AppRepository(
         getHiddenPackages = { hiddenPackages }
     )
 
+    fun launchApp(app: AppInfo): Result<Unit> = runCatching {
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        val targetHandle = userManager?.getUserForSerialNumber(app.userSerialNumber) ?: Process.myUserHandle()
+
+        if (launcherApps != null && app.activityName.isNotBlank()) {
+            launcherApps.startMainActivity(
+                ComponentName(app.packageName, app.activityName),
+                targetHandle,
+                null,
+                null
+            )
+            return@runCatching
+        }
+        launchApp(app.packageName).getOrThrow()
+    }
+
     fun launchApp(packageName: String): Result<Unit> = runCatching {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
@@ -407,31 +387,51 @@ class AppRepository(
         context.startActivity(launchIntent)
     }
 
+    /**
+     * Sanitiza intents `intent://` contra ataques de Confused Deputy (remoção de flags de URI
+     * grant, selector e componentes internos do próprio launcher).
+     */
     fun launchShortcutIntent(intentUri: String): Result<Unit> = runCatching {
         val intent = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME).apply {
+            selector = null
+            clipData = null
+            removeFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+            if (component?.packageName == context.packageName) {
+                component = null
+            }
+            if (component == null) {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     }
 
-    /**
-     * Consulta atalhos de apps do Android (Dynamic, Pinned e Manifest)
-     */
-    fun getAppShortcuts(packageName: String): List<AppShortcutItem> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
+    fun getAppShortcuts(packageName: String, userSerialNumber: Long = 0L): List<AppShortcutItem> {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return emptyList()
         if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        val targetHandle = if (userSerialNumber != 0L) {
+            userManager?.getUserForSerialNumber(userSerialNumber) ?: Process.myUserHandle()
+        } else {
+            Process.myUserHandle()
+        }
 
         return try {
             val query = LauncherApps.ShortcutQuery().apply {
                 setQueryFlags(
                     LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
-                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
                 )
                 setPackage(packageName)
             }
-            val shortcuts = launcherApps.getShortcuts(query, Process.myUserHandle()) ?: emptyList()
+            val shortcuts = launcherApps.getShortcuts(query, targetHandle) ?: emptyList()
             shortcuts.map { shortcut ->
                 val iconDrawable = try {
                     launcherApps.getShortcutIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
@@ -451,13 +451,15 @@ class AppRepository(
         }
     }
 
-    fun launchShortcut(packageName: String, shortcutId: String): Result<Unit> = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-                ?: throw IllegalStateException("LauncherApps não disponível")
-            launcherApps.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+    fun launchShortcut(packageName: String, shortcutId: String, userSerialNumber: Long = 0L): Result<Unit> = runCatching {
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            ?: throw IllegalStateException("LauncherApps indisponível")
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        val targetHandle = if (userSerialNumber != 0L) {
+            userManager?.getUserForSerialNumber(userSerialNumber) ?: Process.myUserHandle()
         } else {
-            throw UnsupportedOperationException("Atalhos requerem Android 7.1+")
+            Process.myUserHandle()
         }
+        launcherApps.startShortcut(packageName, shortcutId, null, null, targetHandle)
     }
 }

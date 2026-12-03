@@ -137,11 +137,21 @@ class PaymentServiceClient(
 
     private val cleanBaseUrl: String get() = baseUrl.trim().trimEnd('/')
 
+    private inline fun <T> runSuspendSafe(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun fetchPlans(): Result<List<PlanOption>> = withContext(Dispatchers.IO) {
         if (!isBackendConfigured(cleanBaseUrl)) {
             return@withContext Result.success(DEFAULT_PRO_PLANS)
         }
-        runCatching {
+        runSuspendSafe {
             val body = executeGet("$cleanBaseUrl/api/plans")
             parsePlansResponse(body)
         }.recover {
@@ -161,7 +171,7 @@ class PaymentServiceClient(
                 )
             )
         }
-        runCatching {
+        runSuspendSafe {
             val payload = buildCreateCheckoutBody(planId, email, method)
             val responseBody = executePost("$cleanBaseUrl/api/checkout/create", payload)
             parseCheckoutSession(responseBody)
@@ -174,23 +184,58 @@ class PaymentServiceClient(
                 IllegalStateException("Backend de pagamentos ainda não configurado.")
             )
         }
-        runCatching {
+        runSuspendSafe {
             val encodedId = URLEncoder.encode(paymentId.trim(), "UTF-8")
             val responseBody = executeGet("$cleanBaseUrl/api/checkout/status?paymentId=$encodedId")
             parseStatusResponse(responseBody)
         }
     }
 
-    suspend fun restorePurchasesByEmail(email: String): Result<PaymentStatusResult> = withContext(Dispatchers.IO) {
+    suspend fun requestRestoreOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
         if (!isBackendConfigured(cleanBaseUrl)) {
             return@withContext Result.failure(
                 IllegalStateException("Backend de pagamentos ainda não configurado.")
             )
         }
-        runCatching {
-            val encodedEmail = URLEncoder.encode(email.trim().lowercase(), "UTF-8")
-            val responseBody = executeGet("$cleanBaseUrl/api/checkout/status?email=$encodedEmail")
+        runSuspendSafe {
+            val payload = "{\"email\":\"${escapeJson(email.trim().lowercase())}\"}"
+            val responseBody = executePost("$cleanBaseUrl/api/restore/request-code", payload)
+            val root = SimpleJson.parse(responseBody) as? Map<*, *>
+            val errorMsg = root?.str("error")
+            if (!errorMsg.isNullOrBlank()) throw IllegalStateException(errorMsg)
+            root?.str("message") ?: "Código de verificação enviado para seu e-mail."
+        }
+    }
+
+    suspend fun verifyRestoreOtp(email: String, code: String): Result<PaymentStatusResult> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured(cleanBaseUrl)) {
+            return@withContext Result.failure(
+                IllegalStateException("Backend de pagamentos ainda não configurado.")
+            )
+        }
+        runSuspendSafe {
+            val payload = "{\"email\":\"${escapeJson(email.trim().lowercase())}\",\"code\":\"${escapeJson(code.trim())}\"}"
+            val responseBody = executePost("$cleanBaseUrl/api/restore/verify", payload)
             parseStatusResponse(responseBody)
+        }
+    }
+
+    /**
+     * Aceita `"email"` (dispara envio do código OTP de 6 dígitos) ou `"email:123456"` / `"email 123456"`
+     * (conclui a verificação do código OTP e retorna o `licenseToken` assinado via ECDSA P-256).
+     */
+    suspend fun restorePurchasesByEmail(emailOrPair: String): Result<PaymentStatusResult> = withContext(Dispatchers.IO) {
+        val raw = emailOrPair.trim()
+        val parts = raw.split(Regex("[:|\\s]+"), limit = 2)
+        if (parts.size == 2 && parts[1].matches(Regex("^\\d{6}$"))) {
+            return@withContext verifyRestoreOtp(parts[0], parts[1])
+        }
+        requestRestoreOtp(parts[0]).map { msg ->
+            PaymentStatusResult(
+                status = "otp_sent",
+                licenseInfo = null,
+                message = "$msg Digite seu e-mail seguido do código (ex: ${parts[0].lowercase()} 123456)."
+            )
         }
     }
 

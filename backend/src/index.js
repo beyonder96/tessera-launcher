@@ -1,18 +1,22 @@
 /**
  * Tessera Launcher — Backend Serverless de Pagamentos (Cloudflare Workers + D1 + Mercado Pago)
  *
- * Secrets obrigatórios configurados na Cloudflare (NUNCA colocar no código ou APK):
- *   - MP_ACCESS_TOKEN   : Access Token de produção do Mercado Pago
- *   - LICENSE_SECRET    : Chave secreta para assinatura HMAC-SHA256 dos tokens de licença
+ * Secrets obrigatórios configurados na Cloudflare (`wrangler secret put ...`):
+ *   - MP_ACCESS_TOKEN              : Access Token de produção do Mercado Pago
+ *   - LICENSE_PRIVATE_KEY_PKCS8_PEM: Chave privada ECDSA P-256 (PKCS#8 PEM) para assinar licenseToken
+ *   - MP_WEBHOOK_SECRET            : Assinatura secreta de Webhooks do Mercado Pago (obrigatória — fail-closed)
  *
- * Secret recomendado (obtido ao configurar Webhooks no painel do Mercado Pago):
- *   - MP_WEBHOOK_SECRET : Assinatura secreta para validar o cabeçalho x-signature
+ * Secret opcional para disparo transacional do código OTP de restauração:
+ *   - RESEND_API_KEY               : Chave da API Resend para envio do código de 6 dígitos por e-mail
+ *   - PUBLIC_WORKER_ORIGIN         : Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
  */
 
 const MP_STATEMENT_DESCRIPTOR = "TESSERAAPP";
 const MP_ITEM_CATEGORY_ID = "services";
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
 
-// Edite livremente os planos, títulos e preços aqui sem precisar atualizar o APK:
 const PLANS = {
   pro_monthly: {
     id: "pro_monthly",
@@ -58,33 +62,61 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-async function signLicenseToken(payloadObj, secret) {
-  const secretKey = secret || "tessera-default-dev-secret";
-  const encoder = new TextEncoder();
-  const payloadStr = JSON.stringify(payloadObj);
-  const payloadB64 = btoa(unescape(encodeURIComponent(payloadStr)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+function base64UrlEncodeBytes(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secretKey),
-    { name: "HMAC", hash: "SHA-256" },
+function pemToArrayBuffer(pem) {
+  const b64 = String(pem || "")
+    .replace(/-----BEGIN [^-]+-----/g, "")
+    .replace(/-----END [^-]+-----/g, "")
+    .replace(/\s+/g, "");
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Assina `payloadObj` com chave privada assimétrica ECDSA P-256 (WebCrypto IEEE P1363 64 bytes).
+ * Fail-closed: lança erro se `LICENSE_PRIVATE_KEY_PKCS8_PEM` não estiver configurada.
+ */
+async function signLicenseTokenEcdsa(payloadObj, privateKeyPem) {
+  if (!privateKeyPem || !String(privateKeyPem).trim()) {
+    throw new Error("LICENSE_PRIVATE_KEY_PKCS8_PEM não configurada no Worker.");
+  }
+  const encoder = new TextEncoder();
+  const payloadBytes = encoder.encode(JSON.stringify(payloadObj));
+  const payloadB64 = base64UrlEncodeBytes(payloadBytes);
+
+  const cryptoKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(privateKeyPem),
+    { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["sign"]
   );
-  const sigBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(payloadB64));
-  const sigBytes = new Uint8Array(sigBuffer);
-  let binary = "";
-  for (let i = 0; i < sigBytes.length; i++) {
-    binary += String.fromCharCode(sigBytes[i]);
-  }
-  const sigB64 = btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 
+  // WebCrypto ECDSA produz assinatura IEEE P1363 de 64 bytes (r || s), verificada nativamente pelo APK
+  const sigBuffer = await crypto.subtle.sign(
+    { name: "ECDSA", hash: { name: "SHA-256" } },
+    cryptoKey,
+    encoder.encode(payloadB64)
+  );
+  const sigB64 = base64UrlEncodeBytes(new Uint8Array(sigBuffer));
   return `${payloadB64}.${sigB64}`;
 }
 
@@ -127,7 +159,8 @@ function buildWebhookManifest(dataId, requestId, ts) {
 }
 
 async function verifyMercadoPagoWebhookSignature(request, url, body, secret) {
-  if (!secret) return true;
+  // Fail-closed: nunca aceita webhooks se MP_WEBHOOK_SECRET estiver ausente
+  if (!secret || !String(secret).trim()) return false;
 
   const xSignature = request.headers.get("x-signature");
   const xRequestId = request.headers.get("x-request-id");
@@ -217,7 +250,6 @@ async function activateLicenseFromMpPayment(mpPayment, env) {
 
   if (!email) return null;
 
-  // Se já existe token aprovado para este mesmo payment_id, apenas devolve
   if (existingRow && existingRow.status === "approved" && existingRow.license_token && existingRow.payment_id === mpPaymentId) {
     return existingRow;
   }
@@ -229,7 +261,7 @@ async function activateLicenseFromMpPayment(mpPayment, env) {
     ? activatedAt + plan.durationDays * 24 * 60 * 60 * 1000
     : null;
 
-  const licenseToken = await signLicenseToken(
+  const licenseToken = await signLicenseTokenEcdsa(
     {
       paymentId: mpPaymentId,
       email,
@@ -237,10 +269,9 @@ async function activateLicenseFromMpPayment(mpPayment, env) {
       activatedAt,
       expiresAt
     },
-    env.LICENSE_SECRET
+    env.LICENSE_PRIVATE_KEY_PKCS8_PEM
   );
 
-  // Atualiza registro pendente criado no checkout ou insere novo
   if (existingRow) {
     await env.DB.prepare(
       `UPDATE licenses
@@ -278,9 +309,15 @@ async function activateLicenseFromMpPayment(mpPayment, env) {
   };
 }
 
-async function handleCreateCheckout(request, env, origin) {
-  if (!env.MP_ACCESS_TOKEN) {
-    return jsonResponse({ error: "MP_ACCESS_TOKEN não configurado no Worker." }, 500);
+function resolveCanonicalOrigin(env, fallbackOrigin) {
+  const configured = String(env.PUBLIC_WORKER_ORIGIN || "").trim().replace(/\/+$/, "");
+  if (configured.startsWith("https://")) return configured;
+  return fallbackOrigin;
+}
+
+async function handleCreateCheckout(request, env, fallbackOrigin) {
+  if (!env.MP_ACCESS_TOKEN || !env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
+    return jsonResponse({ error: "Serviço de pagamentos em configuração." }, 500);
   }
 
   let body;
@@ -303,7 +340,8 @@ async function handleCreateCheckout(request, env, origin) {
 
   const externalRef = `tess_${crypto.randomUUID()}`;
   const now = Date.now();
-  const webhookUrl = `${origin}/api/webhook?source_news=webhooks`;
+  const canonicalOrigin = resolveCanonicalOrigin(env, fallbackOrigin);
+  const webhookUrl = `${canonicalOrigin}/api/webhook?source_news=webhooks`;
 
   if (method === "pix") {
     const mpPayload = {
@@ -371,7 +409,6 @@ async function handleCreateCheckout(request, env, origin) {
     });
   }
 
-  // Método "card": cria Preferência do Mercado Pago Checkout Pro com retorno via Deep Link
   const prefPayload = {
     items: [
       {
@@ -436,7 +473,7 @@ async function handleCreateCheckout(request, env, origin) {
 }
 
 async function handleWebhook(request, env) {
-  if (!env.MP_ACCESS_TOKEN) {
+  if (!env.MP_ACCESS_TOKEN || !env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
     return jsonResponse({ ok: false }, 500);
   }
 
@@ -445,7 +482,7 @@ async function handleWebhook(request, env) {
   try {
     body = await request.json();
   } catch {
-    // Alguns webhooks antigos do MP enviam parâmetros apenas via querystring
+    // Webhooks querystring-only
   }
 
   const isSignatureValid = await verifyMercadoPagoWebhookSignature(
@@ -471,81 +508,212 @@ async function handleWebhook(request, env) {
   return jsonResponse({ received: true }, 200);
 }
 
-async function handleStatusOrRestore(url, env) {
+/**
+ * Status ativo apenas por `paymentId` / `external_reference` (UUID unguessable gerado na sessão).
+ * Consultas abertas apenas com `?email=` foram bloqueadas contra enumeração/IDOR e exigem OTP.
+ */
+async function handleStatusByPaymentId(url, env) {
   const paymentIdParam = (url.searchParams.get("paymentId") || "").trim();
   const emailParam = normalizeEmail(url.searchParams.get("email") || "");
   const now = Date.now();
 
-  if (paymentIdParam) {
-    let row = await env.DB.prepare(
-      "SELECT * FROM licenses WHERE payment_id = ? OR external_reference = ? LIMIT 1"
-    ).bind(paymentIdParam, paymentIdParam).first();
-
-    // Fallback ativo na API do Mercado Pago caso o webhook ainda não tenha chegado
-    if ((!row || row.status !== "approved") && env.MP_ACCESS_TOKEN) {
-      let mpPayment = null;
-      if (/^\d+$/.test(paymentIdParam)) {
-        mpPayment = await fetchMpPayment(paymentIdParam, env.MP_ACCESS_TOKEN);
-      } else {
-        mpPayment = await searchMpPaymentByExternalRef(paymentIdParam, env.MP_ACCESS_TOKEN);
-      }
-      if (mpPayment && mpPayment.status === "approved") {
-        row = await activateLicenseFromMpPayment(mpPayment, env);
-      }
-    }
-
-    if (!row) {
-      return jsonResponse({ status: "pending", isProActive: false });
-    }
-
-    const isExpired = row.expires_at != null && row.expires_at <= now;
-    const isProActive = row.status === "approved" && !isExpired;
-
+  if (emailParam && !paymentIdParam) {
     return jsonResponse({
-      status: isExpired ? "expired" : row.status,
-      isProActive,
-      activePlanId: row.plan_id,
-      licensedEmail: row.email,
-      licenseToken: row.license_token || null,
-      activatedAt: row.activated_at || 0,
-      expiresAt: row.expires_at || 0
+      status: "verification_required",
+      isProActive: false,
+      message: "Por segurança, solicite o código de verificação enviado ao seu e-mail para restaurar sua licença."
+    }, 403);
+  }
+
+  if (!paymentIdParam) {
+    return jsonResponse({ error: "Informe paymentId válido." }, 400);
+  }
+
+  let row = await env.DB.prepare(
+    "SELECT * FROM licenses WHERE payment_id = ? OR external_reference = ? LIMIT 1"
+  ).bind(paymentIdParam, paymentIdParam).first();
+
+  if ((!row || row.status !== "approved") && env.MP_ACCESS_TOKEN && env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
+    let mpPayment = null;
+    if (/^\d+$/.test(paymentIdParam)) {
+      mpPayment = await fetchMpPayment(paymentIdParam, env.MP_ACCESS_TOKEN);
+    } else {
+      mpPayment = await searchMpPaymentByExternalRef(paymentIdParam, env.MP_ACCESS_TOKEN);
+    }
+    if (mpPayment && mpPayment.status === "approved") {
+      row = await activateLicenseFromMpPayment(mpPayment, env);
+    }
+  }
+
+  if (!row) {
+    return jsonResponse({ status: "pending", isProActive: false });
+  }
+
+  const isExpired = row.expires_at != null && row.expires_at <= now;
+  const isProActive = row.status === "approved" && !isExpired;
+
+  return jsonResponse({
+    status: isExpired ? "expired" : row.status,
+    isProActive,
+    activePlanId: row.plan_id,
+    licensedEmail: row.email,
+    licenseToken: isProActive ? (row.license_token || null) : null,
+    activatedAt: row.activated_at || 0,
+    expiresAt: row.expires_at || 0
+  });
+}
+
+async function handleRequestRestoreOtp(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Corpo JSON inválido." }, 400);
+  }
+
+  const email = normalizeEmail(body.email);
+  if (!isValidEmail(email)) {
+    return jsonResponse({ error: "Informe um e-mail válido." }, 400);
+  }
+
+  const now = Date.now();
+  const existingOtp = await env.DB.prepare(
+    "SELECT * FROM restore_otp_codes WHERE email = ? LIMIT 1"
+  ).bind(email).first();
+
+  if (existingOtp && now - existingOtp.requested_at < OTP_COOLDOWN_MS) {
+    return jsonResponse({ error: "Aguarde 60 segundos antes de solicitar um novo código." }, 429);
+  }
+
+  const licenseRow = await env.DB.prepare(
+    `SELECT payment_id FROM licenses
+     WHERE LOWER(email) = LOWER(?)
+       AND status = 'approved'
+       AND (expires_at IS NULL OR expires_at > ?)
+     LIMIT 1`
+  ).bind(email, now).first();
+
+  // Resposta uniforme para impedir enumeração de e-mails de clientes
+  if (!licenseRow) {
+    return jsonResponse({
+      sent: true,
+      message: "Se houver uma licença ativa vinculada a este e-mail, enviamos o código de 6 dígitos."
     });
   }
 
-  if (emailParam) {
-    if (!isValidEmail(emailParam)) {
-      return jsonResponse({ error: "E-mail inválido." }, 400);
-    }
+  const randomArray = new Uint32Array(1);
+  crypto.getRandomValues(randomArray);
+  const otpCode = String(100000 + (randomArray[0] % 900000));
+  const codeHash = await sha256Hex(`${email}:${otpCode}`);
 
-    const row = await env.DB.prepare(
-      `SELECT * FROM licenses
-       WHERE LOWER(email) = LOWER(?)
-         AND status = 'approved'
-         AND (expires_at IS NULL OR expires_at > ?)
-       ORDER BY activated_at DESC
-       LIMIT 1`
-    ).bind(emailParam, now).first();
+  await env.DB.prepare(
+    `INSERT INTO restore_otp_codes (email, code_hash, expires_at, attempts, requested_at)
+     VALUES (?, ?, ?, 0, ?)
+     ON CONFLICT(email) DO UPDATE SET
+       code_hash = excluded.code_hash,
+       expires_at = excluded.expires_at,
+       attempts = 0,
+       requested_at = excluded.requested_at`
+  ).bind(email, codeHash, now + OTP_TTL_MS, now).run();
 
-    if (!row) {
-      return jsonResponse({
-        status: "not_found",
-        isProActive: false,
-        message: "Nenhuma licença ativa encontrada para este e-mail."
-      });
-    }
-
-    return jsonResponse({
-      status: "approved",
-      isProActive: true,
-      activePlanId: row.plan_id,
-      licensedEmail: row.email,
-      licenseToken: row.license_token || null,
-      activatedAt: row.activated_at || 0,
-      expiresAt: row.expires_at || 0
+  if (env.RESEND_API_KEY) {
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from: env.OTP_SENDER_EMAIL || "Tessera Launcher <noreply@tesseradev.com>",
+        to: [email],
+        subject: "Seu código de restauração — Tessera Pro",
+        text: `Seu código de verificação para restaurar o Tessera Pro é: ${otpCode}\nVálido por 10 minutos.`
+      })
     });
   }
 
-  return jsonResponse({ error: "Informe paymentId ou email." }, 400);
+  return jsonResponse({
+    sent: true,
+    message: "Código de 6 dígitos enviado para o e-mail informado."
+  });
+}
+
+async function handleVerifyRestoreOtp(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Corpo JSON inválido." }, 400);
+  }
+
+  const email = normalizeEmail(body.email);
+  const code = String(body.code || "").trim();
+  if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+    return jsonResponse({ error: "Informe o e-mail e o código numérico de 6 dígitos." }, 400);
+  }
+
+  const now = Date.now();
+  const otpRow = await env.DB.prepare(
+    "SELECT * FROM restore_otp_codes WHERE email = ? LIMIT 1"
+  ).bind(email).first();
+
+  if (!otpRow || otpRow.expires_at <= now || otpRow.attempts >= OTP_MAX_ATTEMPTS) {
+    return jsonResponse({ error: "Código inválido ou expirado. Solicite um novo código." }, 401);
+  }
+
+  const expectedHash = await sha256Hex(`${email}:${code}`);
+  if (expectedHash !== otpRow.code_hash) {
+    await env.DB.prepare(
+      "UPDATE restore_otp_codes SET attempts = attempts + 1 WHERE email = ?"
+    ).bind(email).run();
+    return jsonResponse({ error: "Código de verificação incorreto." }, 401);
+  }
+
+  await env.DB.prepare("DELETE FROM restore_otp_codes WHERE email = ?").bind(email).run();
+
+  const row = await env.DB.prepare(
+    `SELECT * FROM licenses
+     WHERE LOWER(email) = LOWER(?)
+       AND status = 'approved'
+       AND (expires_at IS NULL OR expires_at > ?)
+     ORDER BY activated_at DESC
+     LIMIT 1`
+  ).bind(email, now).first();
+
+  if (!row) {
+    return jsonResponse({
+      status: "not_found",
+      isProActive: false,
+      message: "Nenhuma licença ativa encontrada para este e-mail."
+    });
+  }
+
+  let token = row.license_token;
+  if (env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
+    token = await signLicenseTokenEcdsa(
+      {
+        paymentId: row.payment_id,
+        email: row.email,
+        planId: row.plan_id,
+        activatedAt: row.activated_at || now,
+        expiresAt: row.expires_at || null
+      },
+      env.LICENSE_PRIVATE_KEY_PKCS8_PEM
+    );
+    await env.DB.prepare("UPDATE licenses SET license_token = ?, updated_at = ? WHERE payment_id = ?")
+      .bind(token, now, row.payment_id)
+      .run();
+  }
+
+  return jsonResponse({
+    status: "approved",
+    isProActive: true,
+    activePlanId: row.plan_id,
+    licensedEmail: row.email,
+    licenseToken: token,
+    activatedAt: row.activated_at || 0,
+    expiresAt: row.expires_at || 0
+  });
 }
 
 export default {
@@ -569,7 +737,15 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/api/checkout/status") {
-      return handleStatusOrRestore(url, env);
+      return handleStatusByPaymentId(url, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/restore/request-code") {
+      return handleRequestRestoreOtp(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/restore/verify") {
+      return handleVerifyRestoreOtp(request, env);
     }
 
     return jsonResponse({ error: "Rota não encontrada." }, 404);

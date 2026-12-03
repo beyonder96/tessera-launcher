@@ -2291,7 +2291,7 @@ private fun Act5SubscriptionAndLaunch(
                                         Box(modifier = Modifier.weight(1f)) {
                                             if (inputKey.isEmpty()) {
                                                 Text(
-                                                    text = "TESS-XXXX-XXXX-XXXX",
+                                                    text = "TESS-LIFE-XXXX-...",
                                                     style = TextStyle(
                                                         fontFamily = FontFamily.Monospace,
                                                         fontSize = 13.sp,

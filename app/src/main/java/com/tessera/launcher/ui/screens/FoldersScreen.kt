@@ -550,13 +550,13 @@ fun FoldersScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filteredApps, key = { it.packageName }) { app ->
+                    items(filteredApps, key = { it.uniqueKey }) { app ->
                         val isSelected = selectedPackages.contains(app.packageName)
                         val monoFilter = remember {
                             ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
                         }
-                        val imageBitmap = remember(app.icon) {
-                            app.icon?.let { drawableToBitmap(it).asImageBitmap() }
+                        val imageBitmap = app.iconBitmap ?: remember(app.bitmap, app.icon) {
+                            app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
                         }
 
                         Column(

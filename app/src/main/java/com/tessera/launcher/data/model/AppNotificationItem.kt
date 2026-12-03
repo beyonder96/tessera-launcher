@@ -2,10 +2,12 @@ package com.tessera.launcher.data.model
 
 import android.app.PendingIntent
 import android.graphics.Bitmap
+import androidx.compose.runtime.Immutable
 
 /**
  * Modelo de notificação comum / recente para exibição no Feed / Hub de Notificações do Tessera.
  */
+@Immutable
 data class AppNotificationItem(
     val key: String,
     val packageName: String,

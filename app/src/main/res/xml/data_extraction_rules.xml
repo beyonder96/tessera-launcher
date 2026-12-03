@@ -2,11 +2,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="tessera_secure_vault.xml" />
         <exclude domain="sharedpref" path="tessera_license_vault.xml" />
         <exclude domain="sharedpref" path="tessera_crash_guard.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="tessera_secure_vault.xml" />
         <exclude domain="sharedpref" path="tessera_license_vault.xml" />
         <exclude domain="sharedpref" path="tessera_crash_guard.xml" />
     </device-transfer>

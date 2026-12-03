@@ -48,15 +48,31 @@ import com.tessera.launcher.ui.state.LauncherUiState
 import com.tessera.launcher.ui.state.CommandItem
 import com.tessera.launcher.ui.state.SettingsSubScreen
 import com.tessera.launcher.ui.state.WidgetConfigType
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.Normalizer
+
+@Immutable
+data class WindowConfigSlice(
+    val effectiveThemeMode: String,
+    val activeAccentColor: Color,
+    val isShowStatusBarEnabled: Boolean,
+    val targetWindowBlur: Int,
+    val isSafeModeRecoveryOpen: Boolean
+)
 
 private fun parseNotes(raw: String): List<NoteTask> {
     if (raw.isBlank()) return emptyList()
@@ -160,6 +176,24 @@ class MainViewModel(
     private val screenTimeHelper = com.tessera.launcher.data.helper.ScreenTimeHelper(appContext)
     private val paymentClient = PaymentServiceClient()
 
+    private val searchAndDrawerDelegate = com.tessera.launcher.ui.viewmodel.delegates.SearchAndDrawerDelegate()
+    private val billingDelegate = com.tessera.launcher.ui.viewmodel.delegates.BillingAndLicenseDelegate(
+        licenseManager = licenseManager,
+        preferences = preferences,
+        paymentClient = paymentClient
+    )
+    private val telemetryDelegate = com.tessera.launcher.ui.viewmodel.delegates.AmbientTelemetryDelegate(
+        systemInfoHelper = systemInfoHelper
+    )
+    private val safeModeCoordinator = com.tessera.launcher.ui.viewmodel.delegates.SafeModeCoordinator(
+        object : com.tessera.launcher.ui.viewmodel.delegates.SafeModeStorage {
+            override fun isSafeModePending(): Boolean = TesseraCrashHandler.isSafeModePending(appContext)
+            override fun getLastCrashSummary(): String? = TesseraCrashHandler.getLastCrashSummary(appContext)
+            override fun resetAppearanceAndWidgets() = preferences.resetAppearanceForSafeMode()
+            override fun clearSafeModePending() = TesseraCrashHandler.clearSafeModePending(appContext)
+        }
+    )
+
     private val hadExistingVaultBeforeInit = licenseManager.hasExistingVault()
     private val initialReinstallDetected = !hadExistingVaultBeforeInit && preferences.hasAnySavedPreferences()
     private val initialOnboardingCompleted = if (!hadExistingVaultBeforeInit) {
@@ -174,8 +208,9 @@ class MainViewModel(
         false
     }
     private val initialLicenseStatus = resolveEffectiveLicenseStatus()
-    private val initialSafeModePending = TesseraCrashHandler.isSafeModePending(appContext)
-    private val initialCrashSummary = TesseraCrashHandler.getLastCrashSummary(appContext)
+    private val initialSafeModeState = safeModeCoordinator.inspectStartup()
+    private val initialSafeModePending = initialSafeModeState.isSafeModeActive
+    private val initialCrashSummary = initialSafeModeState.lastCrashSummary
     private val initialAutoNightNow = computeAutoNightNow(appContext)
     private val initialSavedThemeMode = preferences.getThemeMode()
 
@@ -260,10 +295,10 @@ class MainViewModel(
             searchBarStyle = preferences.getSearchBarStyle(),
             searchBarTextType = preferences.getSearchBarTextType(),
             searchBarCustomText = preferences.getSearchBarCustomText(),
-            fontFamilyType = preferences.getFontFamilyType(),
-            customFontPath = preferences.getCustomFontPath(),
-            isSystemWallpaperEnabled = preferences.isSystemWallpaperEnabled(),
-            customWallpaperPath = preferences.getCustomWallpaperPath(),
+            fontFamilyType = if (initialSafeModeState.blockCustomAssetsAndWidgets) "tessera" else preferences.getFontFamilyType(),
+            customFontPath = if (initialSafeModeState.blockCustomAssetsAndWidgets) "" else preferences.getCustomFontPath(),
+            isSystemWallpaperEnabled = if (initialSafeModeState.blockCustomAssetsAndWidgets) false else preferences.isSystemWallpaperEnabled(),
+            customWallpaperPath = if (initialSafeModeState.blockCustomAssetsAndWidgets) null else preferences.getCustomWallpaperPath(),
             solidWallpaperColor = preferences.getSolidWallpaperColor(),
             solidWallpaperTarget = preferences.getSolidWallpaperTarget(),
             isThemedIconsEnabled = preferences.isThemedIconsEnabled(),
@@ -296,7 +331,7 @@ class MainViewModel(
             isFeedEnabled = preferences.isFeedEnabled(),
             customRssSources = preferences.getCustomRssSources(),
             feedEnabledSources = setOf(FeedSource.NEWS),
-            hostedWidgetIds = preferences.getHostedWidgetIds(),
+            hostedWidgetIds = if (initialSafeModeState.blockCustomAssetsAndWidgets) emptyList() else preferences.getHostedWidgetIds(),
             isFeedAiSummariesEnabled = preferences.isFeedAiSummariesEnabled() && initialLicenseStatus.isMasterAccess,
 
             // Smart Dock (Previsão Contextual)
@@ -344,17 +379,59 @@ class MainViewModel(
             isReinstallDetected = initialReinstallDetected,
             isAutoNightNow = initialAutoNightNow,
             isSafeModeRecoveryOpen = initialSafeModePending,
-            lastCrashSummary = initialCrashSummary
+            lastCrashSummary = initialCrashSummary,
+            isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed()
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
+
+    val windowConfigFlow: Flow<WindowConfigSlice> = _uiState
+        .map { computeWindowConfigSlice(it) }
+        .distinctUntilChanged()
+
+    fun currentWindowConfigSlice(): WindowConfigSlice = computeWindowConfigSlice(_uiState.value)
+
+    private fun computeWindowConfigSlice(state: LauncherUiState): WindowConfigSlice {
+        val isAppListOrSearchOpen = state.isDrawerOpen || state.isSearchExpanded || state.searchQuery.isNotEmpty()
+        val isOtherScreenOpen = state.isSettingsOpen || state.isFeedOpen
+        val targetBlur = when {
+            isAppListOrSearchOpen -> {
+                val baseBlur = if (state.homeWallpaperBlur > 0) {
+                    ((state.homeWallpaperBlur / 100f) * 80f + 30f).toInt()
+                } else 60
+                val extraBlur = if (state.isDrawerGlassEnabled && state.drawerGlassOpacity > 0) {
+                    ((state.drawerGlassOpacity / 100f) * 70f).toInt()
+                } else 35
+                (baseBlur + extraBlur).coerceIn(40, 160)
+            }
+            isOtherScreenOpen -> 85
+            else -> {
+                if (state.homeWallpaperBlur <= 0) 0
+                else ((state.homeWallpaperBlur / 100f) * 110f + 10f).toInt().coerceIn(10, 120)
+            }
+        }
+        return WindowConfigSlice(
+            effectiveThemeMode = state.effectiveThemeMode,
+            activeAccentColor = state.activeAccentColor,
+            isShowStatusBarEnabled = state.isShowStatusBarEnabled,
+            targetWindowBlur = targetBlur,
+            isSafeModeRecoveryOpen = state.isSafeModeRecoveryOpen
+        )
+    }
 
     private val _wallpaperBitmap = MutableStateFlow<Bitmap?>(null)
     val wallpaperBitmap: StateFlow<Bitmap?> = _wallpaperBitmap.asStateFlow()
 
     private var allApps: List<AppInfo> = emptyList()
+    private var rawNotificationCounts: Map<String, Int> = emptyMap()
+    private var rawRecentNotifications: List<com.tessera.launcher.data.model.AppNotificationItem> = emptyList()
     private var autoLaunchJob: Job? = null
     private var paymentPollingJob: Job? = null
+    private var zenExpirationJob: Job? = null
+    private var weatherFetchJob: Job? = null
+    private var contactsSearchJob: Job? = null
+    private var calendarRefreshJob: Job? = null
+    private var lastWeatherFetchTimeMs: Long = 0L
 
     init {
         observeInstalledApps()
@@ -362,14 +439,38 @@ class MainViewModel(
         observeMediaService()
         observeQuickSettings()
         refreshCalendarAndPermissions()
-        refreshWeather()
-        refreshSmartGlance()
+        refreshWeather(force = false)
         refreshScreenTime()
-        loadWallpaper()
-        observeZenModeExpiration()
+        if (!initialSafeModeState.blockCustomAssetsAndWidgets) {
+            loadWallpaper()
+        }
+        scheduleZenExpirationTimer()
         observeTesseraEcosystem()
         autoValidateSavedSubscriptionIfNeeded()
         checkUpdatesOnStartup()
+    }
+
+    fun onLauncherResumed(context: Context) {
+        refreshAutoTheme()
+        refreshLicenseStatus()
+        checkNotificationAccess(context)
+        refreshCalendarAndPermissions()
+        refreshWeather(force = false)
+        refreshPredictedApps()
+        refreshScreenTime()
+        if (!_uiState.value.isSafeModeRecoveryOpen &&
+            _uiState.value.customWallpaperPath == null &&
+            _uiState.value.isSystemWallpaperEnabled
+        ) {
+            loadWallpaper()
+        }
+    }
+
+    fun onLauncherStopped() {
+        if (_uiState.value.isPinUnlocked) {
+            lockHiddenApps()
+        }
+        stopRamObservation()
     }
 
     private fun checkUpdatesOnStartup() {
@@ -387,16 +488,32 @@ class MainViewModel(
         }
     }
 
-    private fun observeZenModeExpiration() {
-        viewModelScope.launch {
-            while (true) {
-                delay(10_000)
-                val state = _uiState.value
-                if (state.isZenModeActive && state.zenModeEndTime > 0L && System.currentTimeMillis() > state.zenModeEndTime) {
-                    stopZenMode()
-                }
+    private fun scheduleZenExpirationTimer() {
+        zenExpirationJob?.cancel()
+        val state = _uiState.value
+        if (!state.isZenModeActive || state.zenModeEndTime <= 0L) return
+        val remainingMs = state.zenModeEndTime - System.currentTimeMillis()
+        if (remainingMs <= 0L) {
+            stopZenMode()
+            return
+        }
+        zenExpirationJob = viewModelScope.launch {
+            delay(remainingMs + 250L)
+            val current = _uiState.value
+            if (current.isZenModeActive && current.zenModeEndTime > 0L && System.currentTimeMillis() >= current.zenModeEndTime) {
+                stopZenMode()
             }
         }
+    }
+
+    private fun startRamObservation() {
+        telemetryDelegate.startRamObservation(viewModelScope) { ram ->
+            _uiState.update { it.copy(ramInfo = ram) }
+        }
+    }
+
+    private fun stopRamObservation() {
+        telemetryDelegate.stopRamObservation()
     }
 
     private var appsObservationJob: Job? = null
@@ -417,14 +534,15 @@ class MainViewModel(
                 }
                 .collect { apps ->
                     allApps = apps
-                    // Auto-seleciona Spotify como app de música se instalado e nenhum outro configurado
                     if (preferences.getDefaultMusicPackage() == null) {
                         val hasSpotify = apps.any { it.packageName == "com.spotify.music" }
                         if (hasSpotify) {
                             setDefaultMusicApp("com.spotify.music")
                         }
                     }
-                    val linked = preferences.getAllLinkedWidgets(apps.map { it.packageName })
+                    val linked = withContext(Dispatchers.IO) {
+                        preferences.getAllLinkedWidgets(apps.map { it.packageName })
+                    }
                     _uiState.update {
                         it.copy(
                             allInstalledApps = apps,
@@ -442,43 +560,28 @@ class MainViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(appsState = AppsListState.Loading) }
             val custom = parseCustomIcons(preferences.getCustomAppIconsRaw())
-            val hidden = preferences.getHiddenAppsPackages()
-            val apps = runCatching {
-                appRepository.loadApps(pack, custom, hidden)
-            }.getOrDefault(allApps)
+            val apps = try {
+                appRepository.loadApps(pack, custom, emptySet())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                allApps
+            }
             allApps = apps
-            applyFilter(_uiState.value.searchQuery)
             _uiState.update {
                 it.copy(
                     allInstalledApps = apps,
                     appsState = AppsListState.Success(apps)
                 )
             }
+            applyFilter(_uiState.value.searchQuery)
         }
     }
 
     private fun observeSystemInfo() {
-        viewModelScope.launch {
-            systemInfoHelper.observeBattery().collect { battery ->
-                val wasCharging = _uiState.value.isCharging
-                val isNowCharging = battery.isCharging
-                _uiState.update {
-                    it.copy(
-                        batteryPercentage = battery.percentage,
-                        isCharging = isNowCharging
-                    )
-                }
-                if (!wasCharging && isNowCharging) {
-                    val state = _uiState.value
-                    if (state.isPhotoStandByOnChargeEnabled && state.hasProAccess) {
-                        _uiState.update { it.copy(isPhotoStandByOpen = true) }
-                    }
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            systemInfoHelper.observeTime().collect { (time, date) ->
+        telemetryDelegate.startTimeAndBattery(
+            scope = viewModelScope,
+            onTimeUpdated = { time, date ->
                 val isNightNow = computeAutoNightNow(appContext)
                 _uiState.update { current ->
                     val isAmoled = if (current.themeMode.equals("AUTO", ignoreCase = true)) {
@@ -493,13 +596,43 @@ class MainViewModel(
                         isAmoledMode = isAmoled
                     )
                 }
+            },
+            onBatteryUpdated = { percentage, isNowCharging ->
+                val wasCharging = _uiState.value.isCharging
+                _uiState.update {
+                    it.copy(
+                        batteryPercentage = percentage,
+                        isCharging = isNowCharging
+                    )
+                }
+                if (!wasCharging && isNowCharging) {
+                    val state = _uiState.value
+                    if (state.isPhotoStandByOnChargeEnabled && state.hasProAccess) {
+                        _uiState.update { it.copy(isPhotoStandByOpen = true) }
+                    }
+                }
             }
-        }
+        )
+    }
 
-        viewModelScope.launch {
-            systemInfoHelper.observeRam().collect { ram ->
-                _uiState.update { it.copy(ramInfo = ram) }
-            }
+    private fun syncFilteredNotifications() {
+        val state = _uiState.value
+        val hiddenSet = if (state.isPinUnlocked) emptySet() else state.hiddenAppsPackages
+        val visibleCounts = if (hiddenSet.isEmpty()) {
+            rawNotificationCounts
+        } else {
+            rawNotificationCounts.filterKeys { it !in hiddenSet }
+        }
+        val visibleRecent = if (hiddenSet.isEmpty()) {
+            rawRecentNotifications
+        } else {
+            rawRecentNotifications.filter { it.packageName !in hiddenSet }
+        }
+        _uiState.update {
+            it.copy(
+                notificationCounts = visibleCounts,
+                recentNotifications = visibleRecent
+            )
         }
     }
 
@@ -511,20 +644,24 @@ class MainViewModel(
         }
         viewModelScope.launch {
             TesseraMediaService.notificationCounts.collect { counts ->
-                _uiState.update { it.copy(notificationCounts = counts) }
+                rawNotificationCounts = counts
+                syncFilteredNotifications()
             }
         }
         viewModelScope.launch {
             TesseraMediaService.recentNotifications.collect { notifications ->
-                _uiState.update { it.copy(recentNotifications = notifications) }
+                rawRecentNotifications = notifications
+                syncFilteredNotifications()
             }
         }
     }
 
     fun refreshQuickSettingsStates() {
-        val wifi = quickSettingsHelper.isWifiEnabled()
-        val bt = quickSettingsHelper.isBluetoothEnabled()
-        _uiState.update { it.copy(isWifiActive = wifi, isBluetoothActive = bt) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val wifi = quickSettingsHelper.isWifiEnabled()
+            val bt = quickSettingsHelper.isBluetoothEnabled()
+            _uiState.update { it.copy(isWifiActive = wifi, isBluetoothActive = bt) }
+        }
     }
 
     private fun observeQuickSettings() {
@@ -541,23 +678,28 @@ class MainViewModel(
     }
 
     fun refreshCalendarAndPermissions() {
-        val hasCalendar = calendarHelper.hasCalendarPermission()
-        val todayEvents = if (hasCalendar) calendarHelper.getUpcomingEvents(limit = 5, daysAhead = 1) else emptyList()
-        val upcomingEvents = if (hasCalendar) calendarHelper.getUpcomingEvents(limit = 10, daysAhead = 14) else emptyList()
-        val nextEvent = todayEvents.firstOrNull()
-        _uiState.update {
-            it.copy(
-                hasCalendarPermission = hasCalendar,
-                nextCalendarEvent = nextEvent,
-                upcomingCalendarEvents = upcomingEvents
-            )
+        calendarRefreshJob?.cancel()
+        calendarRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            val hasCalendar = calendarHelper.hasCalendarPermission()
+            val todayEvents = if (hasCalendar) calendarHelper.getUpcomingEvents(limit = 5, daysAhead = 1) else emptyList()
+            val upcomingEvents = if (hasCalendar) calendarHelper.getUpcomingEvents(limit = 10, daysAhead = 14) else emptyList()
+            val nextEvent = todayEvents.firstOrNull()
+            _uiState.update {
+                it.copy(
+                    hasCalendarPermission = hasCalendar,
+                    nextCalendarEvent = nextEvent,
+                    upcomingCalendarEvents = upcomingEvents
+                )
+            }
+            refreshSmartGlance()
         }
-        refreshSmartGlance()
     }
 
     fun checkNotificationAccess(context: Context) {
-        val hasAccess = TesseraMediaService.isNotificationAccessGranted(context)
-        _uiState.update { it.copy(hasNotificationAccess = hasAccess) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val hasAccess = TesseraMediaService.isNotificationAccessGranted(context)
+            _uiState.update { it.copy(hasNotificationAccess = hasAccess) }
+        }
     }
 
     fun expandSearch() {
@@ -572,11 +714,14 @@ class MainViewModel(
     fun collapseSearch() {
         autoLaunchJob?.cancel()
         aiSearchJob?.cancel()
+        contactsSearchJob?.cancel()
+        val wasUnlocked = _uiState.value.isPinUnlocked
         _uiState.update {
             it.copy(
                 isSearchExpanded = false,
                 isWidgetExpanded = !it.isCollapseDockEnabled,
                 isDrawerOpen = false,
+                isPinUnlocked = false,
                 searchQuery = "",
                 calculatorResult = null,
                 matchingContacts = emptyList(),
@@ -586,6 +731,7 @@ class MainViewModel(
                 omniSearchResult = null
             )
         }
+        if (wasUnlocked) syncFilteredNotifications()
         applyFilter("")
     }
 
@@ -693,15 +839,18 @@ class MainViewModel(
         val symbol = _uiState.value.commandActivationSymbol
         val trimmed = query.trim()
 
-        // 1. Verificação de PIN para desbloqueio de apps ocultos
-        val pin = _uiState.value.hiddenAppsPin
-        if (pin.isNotEmpty() && trimmed == pin) {
+        // 1. Verificação de PIN criptografado (PBKDF2) para desbloqueio rápido de apps ocultos
+        if (trimmed.length in 4..6 && trimmed.all { it.isDigit() } &&
+            preferences.hasHiddenAppsPin() &&
+            preferences.verifyHiddenAppsPin(trimmed, recordFailureOnMismatch = false)
+        ) {
             _uiState.update {
                 it.copy(
                     isPinUnlocked = true,
                     searchQuery = ""
                 )
             }
+            syncFilteredNotifications()
             applyFilter("")
             return
         }
@@ -733,6 +882,7 @@ class MainViewModel(
                     calculatorResult = null,
                     omniSearchResult = null,
                     matchingContacts = emptyList(),
+                    matchingSettings = emptyList(),
                     filteredApps = emptyList(),
                     appsState = AppsListState.Success(emptyList()),
                     isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
@@ -765,6 +915,7 @@ class MainViewModel(
                     calculatorResult = calcResult,
                     omniSearchResult = null,
                     matchingContacts = emptyList(),
+                    matchingSettings = emptyList(),
                     filteredApps = emptyList(),
                     appsState = AppsListState.Success(emptyList()),
                     isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
@@ -784,31 +935,55 @@ class MainViewModel(
         } else {
             query
         }
-        val contacts = if (!isOtherCommand && (isContactsCommand || _uiState.value.isContactsSearchEnabled) &&
-            _uiState.value.hasContactsPermission && contactsQuery.isNotBlank()
-        ) {
-            contactSearchHelper.searchContacts(contactsQuery)
-        } else {
-            emptyList()
-        }
+        val shouldSearchContacts = !isOtherCommand &&
+            (isContactsCommand || _uiState.value.isContactsSearchEnabled) &&
+            _uiState.value.hasContactsPermission &&
+            contactsQuery.isNotBlank()
 
-        // 5. Omni-Search: Avaliação instantânea de moedas, medidas, porcentagem e cálculos
-        val omniResult = if (hasQuery && !isOtherCommand) {
-            com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
-        } else {
-            null
-        }
+        val settingsMatches = searchAndDrawerDelegate.searchSettingsShortcuts(
+            query = query,
+            includeAi = _uiState.value.isMasterAccess,
+            isCommandQuery = isOtherCommand || isContactsCommand
+        )
 
-        _uiState.update {
-            it.copy(
-                searchQuery = query,
-                calculatorResult = null,
-                omniSearchResult = omniResult,
-                matchingContacts = contacts,
-                isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
-                isSearchExpanded = true,
-                isWidgetExpanded = if (it.isDrawerOpen) false else !hasQuery
-            )
+        contactsSearchJob?.cancel()
+        if (!shouldSearchContacts) {
+            _uiState.update {
+                it.copy(
+                    searchQuery = query,
+                    calculatorResult = null,
+                    omniSearchResult = if (hasQuery && !isOtherCommand) {
+                        com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
+                    } else null,
+                    matchingContacts = emptyList(),
+                    matchingSettings = settingsMatches,
+                    isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
+                    isSearchExpanded = true,
+                    isWidgetExpanded = if (it.isDrawerOpen) false else !hasQuery
+                )
+            }
+        } else {
+            val omniResult = if (hasQuery && !isOtherCommand) {
+                com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
+            } else null
+            _uiState.update {
+                it.copy(
+                    searchQuery = query,
+                    calculatorResult = null,
+                    omniSearchResult = omniResult,
+                    matchingSettings = settingsMatches,
+                    isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
+                    isSearchExpanded = true,
+                    isWidgetExpanded = if (it.isDrawerOpen) false else !hasQuery
+                )
+            }
+            contactsSearchJob = viewModelScope.launch(Dispatchers.IO) {
+                delay(120)
+                val contacts = contactSearchHelper.searchContacts(contactsQuery)
+                _uiState.update { current ->
+                    if (current.searchQuery == query) current.copy(matchingContacts = contacts) else current
+                }
+            }
         }
 
         if (isContactsCommand) {
@@ -816,6 +991,7 @@ class MainViewModel(
             _uiState.update {
                 it.copy(
                     filteredApps = emptyList(),
+                    matchingSettings = emptyList(),
                     appsState = AppsListState.Success(emptyList())
                 )
             }
@@ -825,132 +1001,49 @@ class MainViewModel(
         applyFilter(query)
     }
 
-    private val semanticIndex = com.tessera.launcher.data.helper.AppSemanticIndex()
-
     private fun applyFilter(query: String) {
-        val trimmed = query.trim()
         autoLaunchJob?.cancel()
-
-        val isExact = _uiState.value.isExactSearchEnabled
-        val hiddenPkgs = if (_uiState.value.isPinUnlocked) emptySet() else _uiState.value.hiddenAppsPackages
-        var visibleApps = allApps.filterNot { hiddenPkgs.contains(it.packageName) }
-
-        // Restrição de Apps no Modo Foco Zen
-        if (_uiState.value.isZenModeActive) {
-            val allowed = _uiState.value.zenModeAllowedApps
-            if (allowed.isNotEmpty()) {
-                visibleApps = visibleApps.filter { allowed.contains(it.packageName) }
-            }
-        }
-
-        val filtered = if (trimmed.isEmpty()) {
-            if (_uiState.value.isAppCategoriesEnabled && _uiState.value.selectedAppCategory != com.tessera.launcher.data.model.AppCategory.ALL) {
-                visibleApps.filter { categoryClassifier.classifyApp(it) == _uiState.value.selectedAppCategory }
-            } else {
-                visibleApps
-            }
-        } else {
-            val normalizedQuery = AppInfo.normalize(trimmed).lowercase()
-            val queryLower = trimmed.lowercase()
-            val isSingleChar = normalizedQuery.length == 1
-
-            if (isExact) {
-                visibleApps.filter { app ->
-                    app.normalizedLabel.equals(normalizedQuery, ignoreCase = true) ||
-                            app.label.equals(trimmed, ignoreCase = true)
-                }
-            } else {
-                val resultsWithScore = visibleApps.mapNotNull { app ->
-                    var score = 0.0
-                    val normLabel = app.normalizedLabel.lowercase()
-                    val rawLabel = app.label.lowercase()
-
-                    // 1. Match exato (prioridade máxima absoluta)
-                    if (rawLabel == queryLower || normLabel == normalizedQuery) {
-                        score += 1000.0
-                    }
-                    // 2. Começa com a query
-                    else if (normLabel.startsWith(normalizedQuery) || rawLabel.startsWith(queryLower)) {
-                        score += 500.0
-                    }
-                    // 3. Uma das palavras do nome começa com a query (ex: "Google Maps" para "maps")
-                    else if (normLabel.split(Regex("[\\s\\-_.]+")).any { it.startsWith(normalizedQuery) } ||
-                        rawLabel.split(Regex("[\\s\\-_.]+")).any { it.startsWith(queryLower) }) {
-                        score += 250.0
-                    }
-                    // 4. Nome contém a query (apenas para buscas com 2 ou mais caracteres para evitar poluição)
-                    else if (!isSingleChar && (normLabel.contains(normalizedQuery) || rawLabel.contains(queryLower))) {
-                        score += 50.0
-                    }
-
-                    // 5. Match semântico (offline por tags, ex: "foto" -> Camera) - apenas para query >= 2
-                    if (!isSingleChar) {
-                        val semanticScore = semanticIndex.scoreApp(app, trimmed, normalizedQuery)
-                        if (semanticScore > 0.0) {
-                            score += semanticScore
-                        }
-                    }
-
-                    // 6. Match por nome do pacote (apenas para query >= 3, ex: "twitter" acha com.twitter.android)
-                    if (score == 0.0 && normalizedQuery.length >= 3) {
-                        val pkg = app.packageName.lowercase()
-                        val segments = pkg.split('.')
-                        if (segments.any { it.startsWith(normalizedQuery) } || pkg.contains(normalizedQuery)) {
-                            score += 15.0
-                        }
-                    }
-
-                    if (score > 0.0) {
-                        Pair(app, score)
-                    } else {
-                        null
-                    }
-                }
-
-                resultsWithScore.sortedWith(
-                    compareByDescending<Pair<AppInfo, Double>> { it.second }
-                        .thenBy { it.first.label.length }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first.label }
-                ).map { it.first }
-            }
-        }
-
-        val letterMap = mutableMapOf<Char, Int>()
-        val availableLetters = mutableListOf<Char>()
-        filtered.forEachIndexed { index, app ->
-            val letter = app.firstLetter
-            if (!letterMap.containsKey(letter)) {
-                letterMap[letter] = index
-                availableLetters.add(letter)
-            }
-        }
-
-        val appsState = when {
-            allApps.isEmpty() -> AppsListState.Loading
-            filtered.isEmpty() -> AppsListState.Empty(query = query)
-            else -> AppsListState.Success(filtered)
-        }
+        val snapshot = _uiState.value
+        val result = searchAndDrawerDelegate.filterApps(
+            allApps = allApps,
+            query = query,
+            hiddenAppsPackages = snapshot.hiddenAppsPackages,
+            isPinUnlocked = snapshot.isPinUnlocked,
+            isExactSearch = snapshot.isExactSearchEnabled,
+            isZenModeActive = snapshot.isZenModeActive,
+            zenModeAllowedApps = snapshot.zenModeAllowedApps,
+            isAppCategoriesEnabled = snapshot.isAppCategoriesEnabled,
+            selectedCategory = snapshot.selectedAppCategory,
+            isAutoLaunchEnabled = snapshot.isAutoLaunchEnabled,
+            matchingSettingsCount = snapshot.matchingSettings.size,
+            categoryClassifier = { categoryClassifier.classifyApp(it) }
+        )
 
         _uiState.update {
             it.copy(
-                appsState = appsState,
-                filteredApps = filtered,
-                letterIndexMap = letterMap,
-                availableLetters = availableLetters
+                appsState = result.appsState,
+                filteredApps = result.filteredApps,
+                letterIndexMap = result.letterIndexMap,
+                availableLetters = result.availableLetters
             )
         }
 
-        // Auto-launch se habilitado e houver exatamente 1 aplicativo correspondente ao digitar
-        if (_uiState.value.isAutoLaunchEnabled && trimmed.isNotEmpty() && filtered.size == 1) {
-            val singleApp = filtered.first()
+        result.autoLaunchCandidate?.let { singleApp ->
             autoLaunchJob = viewModelScope.launch {
                 delay(150)
-                launchApp(singleApp.packageName)
+                launchApp(singleApp)
             }
         }
     }
 
+    fun dismissFirstGestureHint() {
+        if (_uiState.value.isFirstGestureHintDismissed) return
+        preferences.setFirstGestureHintDismissed(true)
+        _uiState.update { it.copy(isFirstGestureHintDismissed = true) }
+    }
+
     fun openDrawer() {
+        dismissFirstGestureHint()
         _uiState.update {
             it.copy(
                 isDrawerOpen = true,
@@ -961,17 +1054,22 @@ class MainViewModel(
     }
 
     fun closeDrawer() {
+        contactsSearchJob?.cancel()
+        val wasUnlocked = _uiState.value.isPinUnlocked
         _uiState.update {
             it.copy(
                 isDrawerOpen = false,
                 isSearchExpanded = false,
+                isPinUnlocked = false,
                 isWidgetExpanded = !it.isCollapseDockEnabled,
                 searchQuery = "",
                 calculatorResult = null,
                 omniSearchResult = null,
-                matchingContacts = emptyList()
+                matchingContacts = emptyList(),
+                matchingSettings = emptyList()
             )
         }
+        if (wasUnlocked) syncFilteredNotifications()
         applyFilter("")
     }
 
@@ -1107,6 +1205,23 @@ class MainViewModel(
                 currentSettingsScreen = SettingsSubScreen.MAIN
             )
         }
+    }
+
+    fun openSettingsAt(screen: SettingsSubScreen) {
+        contactsSearchJob?.cancel()
+        autoLaunchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isDrawerOpen = false,
+                isSearchExpanded = false,
+                searchQuery = "",
+                matchingContacts = emptyList(),
+                matchingSettings = emptyList(),
+                isSettingsOpen = true,
+                currentSettingsScreen = screen
+            )
+        }
+        applyFilter("")
     }
 
     fun closeSettings() {
@@ -1420,19 +1535,21 @@ class MainViewModel(
     fun launchApp(app: AppInfo): Result<Unit> {
         val result = if (app.isShortcut) {
             if (!app.shortcutId.isNullOrBlank()) {
-                appRepository.launchShortcut(app.packageName, app.shortcutId)
+                appRepository.launchShortcut(app.packageName, app.shortcutId, app.userSerialNumber)
             } else if (!app.shortcutIntentUri.isNullOrBlank()) {
                 appRepository.launchShortcutIntent(app.shortcutIntentUri)
             } else {
-                appRepository.launchApp(app.packageName)
+                appRepository.launchApp(app)
             }
         } else {
-            appRepository.launchApp(app.packageName)
+            appRepository.launchApp(app)
         }
         if (result.isSuccess) {
             collapseSearch()
-            contextualPredictor.recordAppLaunch(app.packageName, appContext)
-            refreshPredictedApps()
+            viewModelScope.launch(Dispatchers.IO) {
+                contextualPredictor.recordAppLaunch(app.packageName, appContext)
+                refreshPredictedApps()
+            }
         }
         return result
     }
@@ -1445,8 +1562,10 @@ class MainViewModel(
             val result = appRepository.launchApp(packageName)
             if (result.isSuccess) {
                 collapseSearch()
-                contextualPredictor.recordAppLaunch(packageName, appContext)
-                refreshPredictedApps()
+                viewModelScope.launch(Dispatchers.IO) {
+                    contextualPredictor.recordAppLaunch(packageName, appContext)
+                    refreshPredictedApps()
+                }
             }
             result
         }
@@ -1825,28 +1944,54 @@ class MainViewModel(
         _uiState.update { it.copy(inAppSearchPackages = current) }
     }
 
-    // Apps Ocultos & PIN
+    // Apps Ocultos & PIN (PBKDF2-HMAC-SHA256 + Backoff Exponencial)
     fun setHiddenAppsPin(pin: String) {
         preferences.setHiddenAppsPin(pin)
-        _uiState.update { it.copy(hiddenAppsPin = pin) }
+        _uiState.update { it.copy(hiddenAppsPin = preferences.getHiddenAppsPin()) }
     }
+
     fun toggleHiddenApp(pkg: String) {
         val current = _uiState.value.hiddenAppsPackages.toMutableSet()
-        if (current.contains(pkg)) current.remove(pkg) else current.add(pkg)
+        val isRemoving = current.contains(pkg)
+        if (!isRemoving && !preferences.hasHiddenAppsPin()) {
+            return
+        }
+        if (isRemoving) current.remove(pkg) else current.add(pkg)
         preferences.setHiddenAppsPackages(current)
         _uiState.update { it.copy(hiddenAppsPackages = current) }
+        syncFilteredNotifications()
         applyFilter(_uiState.value.searchQuery)
+        refreshPredictedApps()
     }
+
+    fun checkHiddenAppsPinSilent(candidate: String): Boolean {
+        return preferences.verifyHiddenAppsPin(candidate, recordFailureOnMismatch = false)
+    }
+
+    fun getPinLockoutRemainingSeconds(): Int {
+        val ms = preferences.getPinLockoutRemainingMs()
+        return if (ms <= 0L) 0 else ((ms + 999L) / 1000L).toInt()
+    }
+
     fun unlockHiddenAppsWithPin(pin: String): Boolean {
-        if (pin == _uiState.value.hiddenAppsPin || _uiState.value.hiddenAppsPin.isEmpty()) {
+        if (!preferences.hasHiddenAppsPin() || preferences.verifyHiddenAppsPin(pin, recordFailureOnMismatch = true)) {
             _uiState.update { it.copy(isPinUnlocked = true) }
+            syncFilteredNotifications()
             applyFilter(_uiState.value.searchQuery)
             return true
         }
         return false
     }
+
+    fun unlockHiddenAppsWithBiometrics() {
+        _uiState.update { it.copy(isPinUnlocked = true) }
+        syncFilteredNotifications()
+        applyFilter(_uiState.value.searchQuery)
+    }
+
     fun lockHiddenApps() {
         _uiState.update { it.copy(isPinUnlocked = false) }
+        syncFilteredNotifications()
         applyFilter(_uiState.value.searchQuery)
     }
 
@@ -1862,13 +2007,19 @@ class MainViewModel(
         _uiState.update { it.copy(customAppIcons = current) }
         reloadAppsWithIconPack(preferences.getSelectedIconPack())
     }
+
     fun removeCustomAppIcon(packageName: String) {
         setCustomAppIcon(packageName, null)
     }
 
-    // Atalhos de Aplicativos
-    fun getAppShortcuts(packageName: String) = appRepository.getAppShortcuts(packageName)
-    fun launchShortcut(packageName: String, shortcutId: String) = appRepository.launchShortcut(packageName, shortcutId)
+    fun getInstalledIconPacks(): List<IconPackInfo> = appRepository.iconPackHelper.getInstalledIconPacks()
+
+    // Atalhos de Aplicativos (com suporte a Work Profile)
+    fun getAppShortcuts(packageName: String, userSerialNumber: Long = 0L) =
+        appRepository.getAppShortcuts(packageName, userSerialNumber)
+
+    fun launchShortcut(packageName: String, shortcutId: String, userSerialNumber: Long = 0L) =
+        appRepository.launchShortcut(packageName, shortcutId, userSerialNumber)
 
     // Customização Avançada
     fun setSearchBarStyle(style: String) {
@@ -2203,11 +2354,19 @@ class MainViewModel(
         }
     }
 
-    fun refreshWeather() {
-        viewModelScope.launch {
+    fun refreshWeather(force: Boolean = true) {
+        val now = System.currentTimeMillis()
+        val weatherTtlMs = 15 * 60 * 1000L
+        if (!force && _uiState.value.weatherInfo != null && (now - lastWeatherFetchTimeMs) < weatherTtlMs) {
+            return
+        }
+        if (weatherFetchJob?.isActive == true && !force) return
+        weatherFetchJob?.cancel()
+        weatherFetchJob = viewModelScope.launch(Dispatchers.IO) {
             val hasPerm = weatherHelper.hasLocationPermission()
             _uiState.update { it.copy(hasLocationPermission = hasPerm, isWeatherLoading = true, weatherError = null) }
             val weather = weatherHelper.fetchWeather(isCelsius = _uiState.value.isWeatherCelsius)
+            lastWeatherFetchTimeMs = System.currentTimeMillis()
             preferences.setCachedWeatherJson(weatherHelper.toJson(weather))
             _uiState.update { it.copy(weatherInfo = weather, isWeatherLoading = false, weatherError = null) }
             refreshSmartGlance()
@@ -2328,6 +2487,7 @@ class MainViewModel(
             requirePro("Tela Lateral (−1)") {}
             return
         }
+        dismissFirstGestureHint()
         _uiState.update { state ->
             state.copy(
                 isFeedOpen = true,
@@ -2342,8 +2502,9 @@ class MainViewModel(
 
         // Se o modo incluir a Central de Widgets, atualiza os dados em tempo real dos widgets
         if (_uiState.value.leftScreenMode == "widgets" || _uiState.value.leftScreenMode == "both") {
+            startRamObservation()
             refreshPredictedApps()
-            refreshWeather()
+            refreshWeather(force = false)
             refreshScreenTime()
             refreshCalendarAndPermissions()
             refreshQuickSettingsStates()
@@ -2351,6 +2512,7 @@ class MainViewModel(
     }
 
     fun closeFeed() {
+        stopRamObservation()
         _uiState.update { it.copy(isFeedOpen = false) }
     }
 
@@ -2460,15 +2622,18 @@ class MainViewModel(
     // Smart Dock (Previsão Contextual)
     fun refreshPredictedApps() {
         if (!_uiState.value.isSmartDockEnabled) return
-        val count = _uiState.value.smartDockAppCount
-        val hiddenPkgs = if (_uiState.value.isPinUnlocked) emptySet() else _uiState.value.hiddenAppsPackages
-        val predicted = contextualPredictor.getPredictedApps(
-            allApps = allApps,
-            hiddenPackages = hiddenPkgs,
-            count = count,
-            context = appContext
-        )
-        _uiState.update { it.copy(predictedApps = predicted) }
+        viewModelScope.launch(Dispatchers.Default) {
+            val state = _uiState.value
+            val count = state.smartDockAppCount
+            val hiddenPkgs = if (state.isPinUnlocked) emptySet() else state.hiddenAppsPackages
+            val predicted = contextualPredictor.getPredictedApps(
+                allApps = allApps,
+                hiddenPackages = hiddenPkgs,
+                count = count,
+                context = appContext
+            )
+            _uiState.update { it.copy(predictedApps = predicted) }
+        }
     }
 
     fun setSmartDockEnabled(enabled: Boolean) {
@@ -2488,13 +2653,16 @@ class MainViewModel(
     // Smart Glance ("Now & Next")
     fun refreshSmartGlance() {
         if (!_uiState.value.isSmartGlanceEnabled) return
-        val event = _uiState.value.nextCalendarEvent
-        val conflict = calendarHelper.detectConflicts()
-        val weather = _uiState.value.weatherInfo
-        val notes = _uiState.value.notesTasks
-        val ecosystem = TesseraCoreBridgeClient.snapshot.value
-        val briefing = smartGlanceEngine.synthesizeBriefing(event, conflict, weather, notes, ecosystem)
-        _uiState.update { it.copy(smartGlanceBriefing = briefing) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = _uiState.value
+            val event = state.nextCalendarEvent
+            val conflict = if (state.hasCalendarPermission) calendarHelper.detectConflicts() else null
+            val weather = state.weatherInfo
+            val notes = state.notesTasks
+            val ecosystem = TesseraCoreBridgeClient.snapshot.value
+            val briefing = smartGlanceEngine.synthesizeBriefing(event, conflict, weather, notes, ecosystem)
+            _uiState.update { it.copy(smartGlanceBriefing = briefing) }
+        }
     }
 
     fun setSmartGlanceEnabled(enabled: Boolean) {
@@ -2727,6 +2895,7 @@ class MainViewModel(
                 isSmartStackRotateEnabled = preferences.isSmartStackRotateEnabled(),
                 isScreenTimeWidgetEnabled = preferences.isScreenTimeWidgetEnabled(),
                 hasUsageAccessPermission = screenTimeHelper.hasUsagePermission(),
+                isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed()
 
             )
         }
@@ -2750,10 +2919,13 @@ class MainViewModel(
                 zenModeAllowedApps = preferences.getZenModeAllowedApps()
             )
         }
+        scheduleZenExpirationTimer()
         applyFilter(_uiState.value.searchQuery)
     }
 
     fun stopZenMode() {
+        zenExpirationJob?.cancel()
+        zenExpirationJob = null
         preferences.setZenMode(false)
         _uiState.update {
             it.copy(
@@ -2842,34 +3014,7 @@ class MainViewModel(
     }
 
     // Licenciamento Comercial, Bloqueio Suave Pro, Onboarding e Modo de Segurança
-    private fun resolveEffectiveLicenseStatus(): LicenseStatus {
-        val offlineStatus = licenseManager.getLicenseStatus()
-        if (offlineStatus.isMasterAccess) return offlineStatus
-        val hasPaidOfflineKey = offlineStatus.hasProAccess && offlineStatus.tier != LicenseTier.TRIAL
-        if (hasPaidOfflineKey) return offlineStatus
-
-        val online = preferences.getLicenseInfo()
-        if (online.isCurrentlyValid()) {
-            val isLifetime = online.activePlanId == "pro_lifetime" || online.expiresAt <= 0L
-            val remaining = if (isLifetime) Long.MAX_VALUE else (online.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
-            val dayMs = 24L * 60L * 60L * 1000L
-            val hourMs = 60L * 60L * 1000L
-            return LicenseStatus(
-                tier = if (isLifetime) LicenseTier.PRO_LIFETIME else LicenseTier.PRO_MONTHLY,
-                hasProAccess = true,
-                isMasterAccess = false,
-                daysRemaining = if (isLifetime) Int.MAX_VALUE else (remaining / dayMs).toInt(),
-                hoursRemaining = if (isLifetime) Int.MAX_VALUE else ((remaining % dayMs) / hourMs).toInt(),
-                remainingMillis = remaining,
-                isClockTampered = false,
-                isVaultTampered = false,
-                expiresAtMs = if (isLifetime) null else online.expiresAt,
-                activeKeyMasked = online.licensedEmail,
-                activationTypeLabel = online.planDisplayName()
-            )
-        }
-        return offlineStatus
-    }
+    private fun resolveEffectiveLicenseStatus(): LicenseStatus = billingDelegate.resolveEffectiveLicenseStatus()
 
     fun refreshLicenseStatus() {
         val status = resolveEffectiveLicenseStatus()
@@ -2910,18 +3055,6 @@ class MainViewModel(
             refreshLicenseStatus()
         }
         return result
-    }
-
-    fun generateLicenseKey(
-        type: LicenseKeyType,
-        giftDays: Int = com.tessera.launcher.data.license.BillingConfig.GIFT_MAX_DAYS
-    ): String? {
-        if (!_uiState.value.isMasterAccess) return null
-        val boundedGiftDays = giftDays.coerceIn(
-            com.tessera.launcher.data.license.BillingConfig.GIFT_MIN_DAYS,
-            com.tessera.launcher.data.license.BillingConfig.GIFT_MAX_DAYS
-        )
-        return LicenseManager.generateKey(type, boundedGiftDays)
     }
 
     fun requirePro(featureName: String, onAllowed: () -> Unit) {
@@ -2974,13 +3107,22 @@ class MainViewModel(
     }
 
     fun dismissSafeModeRecovery() {
-        TesseraCrashHandler.clearSafeModePending(appContext)
-        _uiState.update { it.copy(isSafeModeRecoveryOpen = false) }
+        safeModeCoordinator.dismissWithoutReset()
+        _uiState.update {
+            it.copy(
+                isSafeModeRecoveryOpen = false,
+                fontFamilyType = preferences.getFontFamilyType(),
+                customFontPath = preferences.getCustomFontPath(),
+                isSystemWallpaperEnabled = preferences.isSystemWallpaperEnabled(),
+                customWallpaperPath = preferences.getCustomWallpaperPath(),
+                hostedWidgetIds = preferences.getHostedWidgetIds()
+            )
+        }
+        loadWallpaper()
     }
 
     fun applySafeModeReset(context: Context = appContext) {
-        preferences.resetAppearanceForSafeMode()
-        TesseraCrashHandler.clearSafeModePending(context)
+        safeModeCoordinator.applySafeReset()
         _wallpaperBitmap.value = null
         _uiState.update { it.copy(isSafeModeRecoveryOpen = false) }
         reloadAllSettings()
@@ -3261,11 +3403,16 @@ class MainViewModel(
 
     fun handlePaymentCallbackUri(uri: Uri?) {
         if (uri == null || uri.scheme != "tessera" || uri.host != "payment") return
+        val session = _uiState.value.activeCheckoutSession ?: return
+        val callbackRef = uri.getQueryParameter("ref")
+        if (!callbackRef.isNullOrBlank() && session.externalReference != null && callbackRef != session.externalReference) {
+            return
+        }
+
         val callbackStatus = uri.getQueryParameter("status")
         val targetId = uri.getQueryParameter("payment_id")
             ?: uri.getQueryParameter("collection_id")
-            ?: uri.getQueryParameter("ref")
-            ?: _uiState.value.activeCheckoutSession?.paymentId
+            ?: session.paymentId
 
         _uiState.update {
             it.copy(
@@ -3278,7 +3425,7 @@ class MainViewModel(
             )
         }
 
-        if (!targetId.isNullOrBlank()) {
+        if (targetId.isNotBlank()) {
             viewModelScope.launch {
                 val approved = verifyPaymentId(targetId, showPendingFeedback = false)
                 if (!approved && callbackStatus != "failure") {
@@ -3291,7 +3438,7 @@ class MainViewModel(
     private fun startPaymentPolling(paymentId: String) {
         paymentPollingJob?.cancel()
         paymentPollingJob = viewModelScope.launch {
-            repeat(75) { // ~5 minutos de verificação automática a cada 4 segundos
+            repeat(75) {
                 delay(4_000)
                 if (!_uiState.value.isCheckoutModalOpen) return@launch
                 val approved = verifyPaymentId(paymentId, showPendingFeedback = false)
@@ -3311,7 +3458,11 @@ class MainViewModel(
         }
 
         val license = result.licenseInfo
-        if (license != null && license.isCurrentlyValid()) {
+        val verified = if (license != null && license.isCurrentlyValid()) {
+            licenseManager.verifyOnlineToken(license.licenseToken, license.licensedEmail)
+        } else null
+
+        if (license != null && verified != null) {
             preferences.saveLicenseInfo(license)
             paymentPollingJob?.cancel()
             paymentPollingJob = null

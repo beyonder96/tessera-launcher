@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dashboard
@@ -322,6 +323,17 @@ object SettingsCatalog {
             targetSubScreen = SettingsSubScreen.DEVELOPER,
             icon = Icons.Outlined.Tune,
             keywords = listOf("atualizacoes", "updates", "versao", "github", "release", "backup", "restaurar", "sobre")
+        ),
+
+        // 12. Feedback & Suporte (Acesso Aberto)
+        SettingIndexItem(
+            id = "feedback_support",
+            title = "Feedback, Reportar Bug & WhatsApp",
+            description = "Enviar relato no GitHub Issues, falar no WhatsApp (+55 11 99182-5388) ou copiar diagnóstico.",
+            sectionName = "Suporte",
+            targetSubScreen = SettingsSubScreen.TRANSPARENCY,
+            icon = Icons.Outlined.BugReport,
+            keywords = listOf("feedback", "bug", "erro", "crash", "reportar", "whatsapp", "suporte", "ajuda", "contato", "diagnostico", "sugestao")
         )
     )
 

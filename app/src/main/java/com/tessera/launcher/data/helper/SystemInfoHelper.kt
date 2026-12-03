@@ -6,20 +6,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@Immutable
 data class BatteryInfo(
     val percentage: Int,
     val isCharging: Boolean
 )
 
+@Immutable
 data class RamInfo(
     val totalBytes: Long = 0L,
     val availBytes: Long = 0L,
@@ -39,7 +43,7 @@ class SystemInfoHelper(private val context: Context) {
                     val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
                     val status = it.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                     val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                            status == BatteryManager.BATTERY_STATUS_FULL
+                        status == BatteryManager.BATTERY_STATUS_FULL
 
                     val percentage = if (level >= 0 && scale > 0) {
                         (level * 100) / scale
@@ -58,7 +62,7 @@ class SystemInfoHelper(private val context: Context) {
             val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val status = it.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL
+                status == BatteryManager.BATTERY_STATUS_FULL
             val percentage = if (level >= 0 && scale > 0) (level * 100) / scale else 100
             trySend(BatteryInfo(percentage, isCharging))
         }
@@ -66,22 +70,49 @@ class SystemInfoHelper(private val context: Context) {
         awaitClose {
             try {
                 context.unregisterReceiver(receiver)
-            } catch (_: IllegalArgumentException) {}
+            } catch (_: IllegalArgumentException) {
+            }
         }
-    }
+    }.distinctUntilChanged()
 
-    fun observeTime(): Flow<Pair<String, String>> = flow {
-        val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-        val dateFormat = SimpleDateFormat("EEEE, d 'de' MMMM", Locale.getDefault())
-
-        while (true) {
+    /**
+     * Observador reativo de horário baseado em eventos do sistema (`ACTION_TIME_TICK`,
+     * `ACTION_TIME_CHANGED`, `ACTION_TIMEZONE_CHANGED`), eliminando o loop de wakeup de 1s na CPU.
+     */
+    fun observeTime(): Flow<Pair<String, String>> = callbackFlow {
+        fun computeCurrent(): Pair<String, String> {
+            val locale = Locale.getDefault()
+            val timeFormat = SimpleDateFormat("HH:mm", locale)
+            val dateFormat = SimpleDateFormat("EEEE, d 'de' MMMM", locale)
             val now = Date()
             val time = timeFormat.format(now)
             val date = dateFormat.format(now).replaceFirstChar { it.uppercase() }
-            emit(time to date)
-            delay(1000)
+            return time to date
         }
-    }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                trySend(computeCurrent())
+            }
+        }
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_LOCALE_CHANGED)
+        }
+
+        context.registerReceiver(receiver, filter)
+        trySend(computeCurrent())
+
+        awaitClose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+    }.distinctUntilChanged()
 
     fun getRamInfo(): RamInfo {
         return try {
@@ -106,10 +137,13 @@ class SystemInfoHelper(private val context: Context) {
         }
     }
 
-    fun observeRam(): Flow<RamInfo> = flow {
+    fun observeRam(intervalMs: Long = 5_000L): Flow<RamInfo> = flow {
         while (true) {
             emit(getRamInfo())
-            delay(3000)
+            delay(intervalMs)
         }
+    }.distinctUntilChanged { old, new ->
+        old.usedPercentage == new.usedPercentage &&
+            kotlin.math.abs(old.usedGb - new.usedGb) < 0.05f
     }
 }

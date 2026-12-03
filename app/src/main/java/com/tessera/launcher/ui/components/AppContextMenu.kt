@@ -106,7 +106,7 @@ fun AppContextMenu(
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
 
-    val imageBitmap: ImageBitmap? = remember(app.bitmap, app.icon) {
+    val imageBitmap: ImageBitmap? = app.iconBitmap ?: remember(app.bitmap, app.icon) {
         app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
     }
 

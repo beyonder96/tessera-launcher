@@ -16,3 +16,13 @@ local.properties
 .kotlin
 .wrangler/
 backend/.dev.vars
+keystore/*.keystore
+keystore/*.jks
+keystore.properties
+apk/*.apk
+apk/*.sha256
+*.pem
+*.key
+.tessera-secrets/
+__pycache__/
+*.pyc
