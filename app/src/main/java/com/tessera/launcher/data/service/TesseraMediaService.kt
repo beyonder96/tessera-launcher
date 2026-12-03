@@ -1,8 +1,10 @@
 package com.tessera.launcher.data.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -11,9 +13,11 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
@@ -21,6 +25,58 @@ import com.tessera.launcher.data.model.AppNotificationItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+internal data class StandByDndPolicyValues(
+    val priorityCategories: Int,
+    val priorityCallSenders: Int,
+    val priorityMessageSenders: Int,
+    val priorityConversationSenders: Int,
+    val suppressedVisualEffects: Int
+)
+
+internal fun computeStandByQuietPolicyValues(
+    existingPriorityCategories: Int,
+    existingCallSenders: Int,
+    existingSuppressedVisualEffects: Int,
+    sdkInt: Int = Build.VERSION.SDK_INT
+): StandByDndPolicyValues {
+    val allowedCategoriesMask = NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA or
+        NotificationManager.Policy.PRIORITY_CATEGORY_SYSTEM
+
+    val blockedBannerCategoriesMask = NotificationManager.Policy.PRIORITY_CATEGORY_MESSAGES or
+        NotificationManager.Policy.PRIORITY_CATEGORY_EVENTS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_REMINDERS or
+        if (sdkInt >= Build.VERSION_CODES.R) NotificationManager.Policy.PRIORITY_CATEGORY_CONVERSATIONS else 0
+
+    val priorityCategories = ((existingPriorityCategories and blockedBannerCategoriesMask.inv()) or
+        NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+        NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS) and allowedCategoriesMask
+
+    val suppressedEffects = if (sdkInt >= Build.VERSION_CODES.P) {
+        existingSuppressedVisualEffects or NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK
+    } else {
+        @Suppress("DEPRECATION")
+        existingSuppressedVisualEffects or NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_ON
+    }
+
+    val conversationSenders = if (sdkInt >= Build.VERSION_CODES.R) {
+        NotificationManager.Policy.CONVERSATION_SENDERS_NONE
+    } else {
+        0
+    }
+
+    return StandByDndPolicyValues(
+        priorityCategories = priorityCategories,
+        priorityCallSenders = existingCallSenders,
+        priorityMessageSenders = NotificationManager.Policy.PRIORITY_SENDERS_STARRED,
+        priorityConversationSenders = conversationSenders,
+        suppressedVisualEffects = suppressedEffects
+    )
+}
 
 @androidx.compose.runtime.Immutable
 data class MediaPlaybackInfo(
@@ -85,9 +141,134 @@ class TesseraMediaService : NotificationListenerService() {
         @Volatile
         private var activeController: MediaController? = null
 
+        private val standBySuppressionLock = Any()
+        @Volatile
+        private var isStandBySuppressionDesired: Boolean = false
+        private var isStandBySuppressionActive: Boolean = false
+        private var savedInterruptionFilter: Int? = null
+        private var savedNotificationPolicy: NotificationManager.Policy? = null
+        private var appliedViaPolicyAccess: Boolean = false
+        private var appliedViaListenerService: Boolean = false
+
         fun isNotificationAccessGranted(context: Context): Boolean {
             return NotificationManagerCompat.getEnabledListenerPackages(context)
                 .contains(context.packageName)
+        }
+
+        fun isNotificationPolicyAccessGranted(context: Context): Boolean {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            return nm?.isNotificationPolicyAccessGranted == true
+        }
+
+        fun openNotificationPolicyAccessSettings(context: Context) {
+            runCatching {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+
+        fun setStandBySystemHeadsUpSuppressed(context: Context, suppress: Boolean) {
+            synchronized(standBySuppressionLock) {
+                isStandBySuppressionDesired = suppress
+                if (suppress) {
+                    applyStandBySuppressionLocked(context)
+                } else {
+                    restoreStandBySuppressionLocked(context)
+                }
+            }
+        }
+
+        private fun applyStandBySuppressionLocked(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val hasPolicyAccess = nm?.isNotificationPolicyAccessGranted == true
+
+            // Se já estava suprimido apenas pelo Listener e agora temos Policy Access, faz upgrade limpo
+            if (isStandBySuppressionActive && appliedViaListenerService && hasPolicyAccess) {
+                restoreStandBySuppressionLocked(context)
+            }
+            if (isStandBySuppressionActive) return
+
+            if (hasPolicyAccess && nm != null) {
+                runCatching {
+                    val currentFilter = nm.currentInterruptionFilter
+                    val currentPolicy = nm.notificationPolicy
+                    savedInterruptionFilter = currentFilter
+                    savedNotificationPolicy = currentPolicy
+
+                    val values = computeStandByQuietPolicyValues(
+                        existingPriorityCategories = currentPolicy?.priorityCategories ?: 0,
+                        existingCallSenders = currentPolicy?.priorityCallSenders
+                            ?: NotificationManager.Policy.PRIORITY_SENDERS_ANY,
+                        existingSuppressedVisualEffects = currentPolicy?.suppressedVisualEffects ?: 0
+                    )
+
+                    val standByPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        NotificationManager.Policy(
+                            values.priorityCategories,
+                            values.priorityCallSenders,
+                            values.priorityMessageSenders,
+                            values.suppressedVisualEffects,
+                            values.priorityConversationSenders
+                        )
+                    } else {
+                        NotificationManager.Policy(
+                            values.priorityCategories,
+                            values.priorityCallSenders,
+                            values.priorityMessageSenders,
+                            values.suppressedVisualEffects
+                        )
+                    }
+                    nm.notificationPolicy = standByPolicy
+                    if (currentFilter == NotificationManager.INTERRUPTION_FILTER_ALL ||
+                        currentFilter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+                    ) {
+                        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                    }
+                    appliedViaPolicyAccess = true
+                    appliedViaListenerService = false
+                    isStandBySuppressionActive = true
+                }
+            } else {
+                val service = serviceInstance ?: return
+                runCatching {
+                    val currentFilter = service.currentInterruptionFilter
+                    if (currentFilter == INTERRUPTION_FILTER_ALL ||
+                        currentFilter == INTERRUPTION_FILTER_UNKNOWN
+                    ) {
+                        savedInterruptionFilter = currentFilter
+                        service.requestInterruptionFilter(INTERRUPTION_FILTER_ALARMS)
+                        appliedViaListenerService = true
+                        appliedViaPolicyAccess = false
+                        isStandBySuppressionActive = true
+                    }
+                }
+            }
+        }
+
+        private fun restoreStandBySuppressionLocked(context: Context?) {
+            if (!isStandBySuppressionActive) return
+            if (appliedViaPolicyAccess && context != null) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm?.isNotificationPolicyAccessGranted == true) {
+                    runCatching {
+                        savedNotificationPolicy?.let { nm.notificationPolicy = it }
+                        savedInterruptionFilter?.let { nm.setInterruptionFilter(it) }
+                    }
+                }
+            } else if (appliedViaListenerService) {
+                savedInterruptionFilter?.let { prevFilter ->
+                    runCatching {
+                        serviceInstance?.requestInterruptionFilter(prevFilter)
+                    }
+                }
+            }
+            isStandBySuppressionActive = false
+            appliedViaPolicyAccess = false
+            appliedViaListenerService = false
+            savedInterruptionFilter = null
+            savedNotificationPolicy = null
         }
 
         fun togglePlayPause() {
@@ -220,6 +401,9 @@ class TesseraMediaService : NotificationListenerService() {
     private var cachedTrackArtwork: Bitmap? = null
 
     override fun onDestroy() {
+        synchronized(standBySuppressionLock) {
+            restoreStandBySuppressionLocked(this)
+        }
         super.onDestroy()
         runCatching { activeController?.unregisterCallback(controllerCallback) }
         activeController = null
@@ -274,6 +458,13 @@ class TesseraMediaService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         serviceInstance = this
+        if (isStandBySuppressionDesired) {
+            synchronized(standBySuppressionLock) {
+                if (isStandBySuppressionDesired) {
+                    applyStandBySuppressionLocked(this)
+                }
+            }
+        }
         try {
             mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
             val component = ComponentName(this, TesseraMediaService::class.java)
@@ -295,6 +486,9 @@ class TesseraMediaService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        synchronized(standBySuppressionLock) {
+            restoreStandBySuppressionLocked(this)
+        }
         super.onListenerDisconnected()
         if (serviceInstance == this) {
             serviceInstance = null

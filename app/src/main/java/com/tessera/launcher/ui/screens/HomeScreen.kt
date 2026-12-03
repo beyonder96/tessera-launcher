@@ -2034,6 +2034,8 @@ fun HomeScreen(
             weatherTemp = uiState.weatherInfo?.displayTemperature,
             weatherCondition = uiState.weatherInfo?.condition,
             weatherCity = uiState.weatherInfo?.cityName,
+            weatherApparent = uiState.weatherInfo?.displayApparent,
+            weatherHumidity = uiState.weatherInfo?.humidity,
             accentColor = uiState.activeAccentColor,
             mediaPlayback = uiState.mediaPlayback,
             recentNotifications = uiState.recentNotifications,

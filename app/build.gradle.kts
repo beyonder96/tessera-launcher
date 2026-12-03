@@ -20,7 +20,7 @@ android {
         applicationId = "com.tessera.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 76
+        versionCode = 77
         versionName = "4.2.0"
     }
 
