@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,13 +37,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tessera.launcher.ui.theme.TextPrimary
-import com.tessera.launcher.ui.theme.TextTertiary
+import com.tessera.launcher.ui.theme.tokens.Tessera
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -54,8 +56,9 @@ fun AlphabetScroller(
     availableLetters: Set<Char>,
     onLetterSelected: (Char) -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = Color.White
+    accentColor: Color = Tessera.palette.accent
 ) {
+    val palette = Tessera.palette
     var columnHeightPx by remember { mutableIntStateOf(1) }
     var selectedLetter by remember { mutableStateOf<Char?>(null) }
     var isDragging by remember { mutableStateOf(false) }
@@ -67,24 +70,38 @@ fun AlphabetScroller(
     val bubbleSize = 48.dp
     val bubbleSizePx = with(density) { bubbleSize.toPx() }
 
+    fun letterAt(yPx: Float): Char {
+        val itemHeight = columnHeightPx.toFloat() / Alphabet.size
+        val index = (yPx / itemHeight).toInt().coerceIn(0, Alphabet.size - 1)
+        return Alphabet[index]
+    }
+
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(32.dp)
+            .width(40.dp)
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(top = 24.dp, bottom = 16.dp)
             .graphicsLayer { clip = false }
+            .semantics { contentDescription = "Índice alfabético de aplicativos" }
             .onGloballyPositioned { coordinates ->
                 columnHeightPx = coordinates.size.height.coerceAtLeast(1)
+            }
+            .pointerInput(columnHeightPx, availableLetters) {
+                detectTapGestures { offset ->
+                    val letter = letterAt(offset.y)
+                    selectedLetter = letter
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onLetterSelected(letter)
+                    selectedLetter = null
+                }
             }
             .pointerInput(columnHeightPx, availableLetters) {
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
                         touchY = offset.y
-                        val itemHeight = columnHeightPx.toFloat() / Alphabet.size
-                        val index = (offset.y / itemHeight).toInt().coerceIn(0, Alphabet.size - 1)
-                        val letter = Alphabet[index]
+                        val letter = letterAt(offset.y)
                         selectedLetter = letter
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onLetterSelected(letter)
@@ -102,9 +119,7 @@ fun AlphabetScroller(
                     onVerticalDrag = { change, _ ->
                         change.consume()
                         touchY = change.position.y
-                        val itemHeight = columnHeightPx.toFloat() / Alphabet.size
-                        val index = (change.position.y / itemHeight).toInt().coerceIn(0, Alphabet.size - 1)
-                        val letter = Alphabet[index]
+                        val letter = letterAt(change.position.y)
                         if (letter != selectedLetter) {
                             selectedLetter = letter
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -159,13 +174,13 @@ fun AlphabetScroller(
                     fontWeight = if (isCurrentChar || curveFactor > 0.6f) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
                         isCurrentChar -> accentColor
-                        curveFactor > 0.3f -> TextPrimary
-                        isAvailable -> TextPrimary.copy(alpha = 0.7f)
-                        else -> TextTertiary.copy(alpha = 0.45f)
+                        curveFactor > 0.3f -> palette.textPrimary
+                        isAvailable -> palette.textPrimary.copy(alpha = 0.72f)
+                        else -> palette.textTertiary.copy(alpha = 0.45f)
                     },
                     textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .width(22.dp)
+                        .width(24.dp)
                         .graphicsLayer {
                             translationX = animatedOffsetX
                             scaleX = animatedScale
@@ -178,6 +193,12 @@ fun AlphabetScroller(
         // Balão Flutuante (Magnifier Bubble) estilo Cupertino ao arrastar
         if (isDragging && selectedLetter != null && touchY >= 0f) {
             val clampedY = (touchY - bubbleSizePx / 2f).coerceIn(0f, (columnHeightPx - bubbleSizePx).coerceAtLeast(0f))
+            val bubbleBg = if (palette.isLight) palette.surface else Color(0xF01C1C1E)
+            val bubbleBorder = if (accentColor != palette.textPrimary && accentColor != Color.White) {
+                accentColor.copy(alpha = 0.5f)
+            } else {
+                palette.surfaceBorderHighlight
+            }
 
             Box(
                 modifier = Modifier
@@ -189,21 +210,15 @@ fun AlphabetScroller(
                     .size(bubbleSize)
                     .shadow(elevation = 12.dp, shape = CircleShape)
                     .clip(CircleShape)
-                    .background(Color(0xF01C1C1E))
-                    .border(
-                        BorderStroke(
-                            0.5.dp,
-                            if (accentColor != Color.White) accentColor.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.20f)
-                        ),
-                        CircleShape
-                    ),
+                    .background(bubbleBg)
+                    .border(BorderStroke(0.5.dp, bubbleBorder), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = selectedLetter.toString(),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (accentColor != Color.White) accentColor else Color.White
+                    color = accentColor
                 )
             }
         }

@@ -3,26 +3,33 @@ package com.tessera.launcher.ui.screens
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
-import com.tessera.launcher.ui.components.ModernWidgetPickerBottomSheet
-import com.tessera.launcher.ui.TesseraLauncherUpdateDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -55,17 +62,23 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,17 +90,24 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -99,9 +119,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tessera.launcher.BuildConfig
 import com.tessera.launcher.data.helper.ContactInfo
+import com.tessera.launcher.data.helper.TesseraCrashHandler
+import com.tessera.launcher.data.license.BillingConfig
 import com.tessera.launcher.data.model.AppInfo
 import com.tessera.launcher.data.service.TesseraMediaService
+import com.tessera.launcher.ui.TesseraLauncherUpdateDialog
 import com.tessera.launcher.ui.components.AiResponseCard
 import com.tessera.launcher.ui.components.Alphabet
 import com.tessera.launcher.ui.components.AlphabetScroller
@@ -116,6 +140,8 @@ import com.tessera.launcher.ui.components.AppListSkeleton
 import com.tessera.launcher.ui.components.CalculatorCard
 import com.tessera.launcher.ui.components.EditorialClockWidget
 import com.tessera.launcher.ui.components.FolderSearchCard
+import com.tessera.launcher.ui.components.LocalLateralPanelProgress
+import com.tessera.launcher.ui.components.ModernWidgetPickerBottomSheet
 import com.tessera.launcher.ui.screens.ProUpgradeDialog
 import com.tessera.launcher.ui.screens.OnboardingScreen
 import com.tessera.launcher.ui.components.OmniResultCard
@@ -129,6 +155,7 @@ import com.tessera.launcher.ui.components.PhotoStandByModal
 import com.tessera.launcher.ui.components.PhotoWidget
 import com.tessera.launcher.ui.components.SearchExternalActions
 import com.tessera.launcher.ui.components.SearchMorphingDock
+import com.tessera.launcher.ui.components.SettingIndexItem
 import com.tessera.launcher.ui.components.CommandsChipsRow
 import com.tessera.launcher.ui.components.SmartDockRow
 import com.tessera.launcher.ui.components.WeatherConfigBottomSheet
@@ -138,6 +165,7 @@ import com.tessera.launcher.ui.components.WidgetsPanel
 import com.tessera.launcher.ui.components.TesseraSegmentedControl
 import com.tessera.launcher.ui.state.AppFolder
 import com.tessera.launcher.ui.state.AppsListState
+import com.tessera.launcher.ui.state.FeedState
 import com.tessera.launcher.ui.state.SettingsSubScreen
 import com.tessera.launcher.ui.state.WidgetConfigType
 import com.tessera.launcher.ui.theme.AmoledBlack
@@ -145,22 +173,13 @@ import com.tessera.launcher.ui.theme.CharcoalBackground
 import com.tessera.launcher.ui.theme.DarkBackground
 import com.tessera.launcher.ui.theme.DarkBackgroundTranslucent
 import com.tessera.launcher.ui.theme.LightBackground
-import com.tessera.launcher.ui.theme.TextPrimary
-import com.tessera.launcher.ui.theme.TextSecondary
+import com.tessera.launcher.ui.theme.tokens.LateralSpatialMath
 import com.tessera.launcher.ui.viewmodel.MainViewModel
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import com.tessera.launcher.ui.components.LocalLateralPanelProgress
-import com.tessera.launcher.ui.theme.tokens.LateralSpatialMath
-import com.tessera.launcher.ui.state.FeedState
 
 @Composable
 fun HomeScreen(
@@ -218,20 +237,62 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
 
     val panelProgress = remember { Animatable(if (uiState.isFeedOpen) 1f else 0f) }
+    val drawerProgress = remember { Animatable(if (uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty()) 1f else 0f) }
+    var pendingPanelVelocity by remember { mutableFloatStateOf(0f) }
+    var pendingDrawerVelocity by remember { mutableFloatStateOf(0f) }
+    var drawerPredictiveBack by remember { mutableFloatStateOf(0f) }
+    var settingsPredictiveBack by remember { mutableFloatStateOf(0f) }
+
+    val drawerKeyboardDismissNestedScroll = remember(keyboardController, focusManager) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 4f) {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     LaunchedEffect(uiState.isFeedOpen) {
+        val vel = pendingPanelVelocity
+        pendingPanelVelocity = 0f
         if (uiState.isFeedOpen) {
             panelProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = LateralSpatialMath.springSpatialCinematic
+                animationSpec = LateralSpatialMath.springSpatialCinematic,
+                initialVelocity = vel
             )
         } else if (panelProgress.value > 0f) {
             panelProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = LateralSpatialMath.springSpatialCinematic
+                animationSpec = LateralSpatialMath.springSpatialCinematic,
+                initialVelocity = vel
+            )
+        }
+    }
+
+    val targetDrawerOpen = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty()
+    val drawerSpatialSpec = Tessera.motion.springSpatial
+    LaunchedEffect(targetDrawerOpen) {
+        val vel = pendingDrawerVelocity
+        pendingDrawerVelocity = 0f
+        if (targetDrawerOpen) {
+            drawerProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = drawerSpatialSpec,
+                initialVelocity = vel
+            )
+        } else if (drawerProgress.value > 0f) {
+            drawerProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = drawerSpatialSpec,
+                initialVelocity = vel
             )
         }
     }
@@ -248,6 +309,7 @@ fun HomeScreen(
         !uiState.isSettingsOpen &&
         !uiState.isFeedOpen &&
         panelProgress.value <= 0.01f &&
+        drawerProgress.value <= 0.01f &&
         !uiState.isSearchExpanded &&
         uiState.searchQuery.isEmpty() &&
         folderToView == null &&
@@ -259,37 +321,50 @@ fun HomeScreen(
 
     val allApps = (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.checkNotificationAccess(context)
-                viewModel.refreshCalendarAndPermissions()
-                viewModel.refreshWeather()
-                viewModel.refreshScreenTime()
+    PredictiveBackHandler(enabled = !isRestingHomeScreen) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                val p = backEvent.progress.coerceIn(0f, 1f)
+                when {
+                    activePopUpWidgetApp != null || folderToView != null || selectedAppForMenu != null -> Unit
+                    uiState.isSettingsOpen && uiState.currentSettingsScreen == SettingsSubScreen.MAIN -> {
+                        settingsPredictiveBack = p
+                    }
+                    uiState.isFeedOpen || panelProgress.value > 0.01f -> {
+                        panelProgress.snapTo((1f - p * 0.35f).coerceIn(0f, 1f))
+                    }
+                    uiState.isDrawerOpen || uiState.isSearchExpanded || uiState.searchQuery.isNotEmpty() -> {
+                        drawerPredictiveBack = p * 0.55f
+                    }
+                }
             }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    BackHandler(enabled = true) {
-        if (activePopUpWidgetApp != null) {
-            activePopUpWidgetApp = null
-            return@BackHandler
-        }
-        if (uiState.isFeedOpen || panelProgress.value > 0.01f) {
-            scope.launch {
-                panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic)
-                viewModel.closeFeed()
+            settingsPredictiveBack = 0f
+            drawerPredictiveBack = 0f
+            if (activePopUpWidgetApp != null) {
+                activePopUpWidgetApp = null
+                return@PredictiveBackHandler
             }
-            return@BackHandler
-        }
-        val handled = viewModel.handleBackPress()
-        if (handled) {
-            focusManager.clearFocus()
-            keyboardController?.hide()
+            if (uiState.isFeedOpen || panelProgress.value > 0.01f) {
+                scope.launch {
+                    panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic)
+                    viewModel.closeFeed()
+                }
+                return@PredictiveBackHandler
+            }
+            val handled = viewModel.handleBackPress()
+            if (handled) {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            }
+        } catch (cancel: CancellationException) {
+            settingsPredictiveBack = 0f
+            drawerPredictiveBack = 0f
+            if (uiState.isFeedOpen && panelProgress.value < 1f) {
+                scope.launch {
+                    panelProgress.animateTo(1f, LateralSpatialMath.springSpatialCinematic)
+                }
+            }
+            throw cancel
         }
     }
 
@@ -528,9 +603,11 @@ fun HomeScreen(
                     }
                 }
             }
-            // Gestos de Deslizar: Cima, Baixo, Esquerda, Direita (Restritos à Tela Inicial Limpa)
+            // Gestos de Deslizar 1:1: Gaveta Vertical, Tela Lateral (-1) e Ações Rápidas
             .pointerInput(
                 isRestingHomeScreen,
+                screenWidthPx,
+                screenHeightPx,
                 uiState.isSwipeDownEnabled,
                 uiState.swipeDownAction,
                 uiState.isSwipeUpEnabled,
@@ -538,48 +615,95 @@ fun HomeScreen(
                 uiState.isSwipeLeftEnabled,
                 uiState.swipeLeftAction,
                 uiState.isSwipeRightEnabled,
-                uiState.swipeRightAction
+                uiState.swipeRightAction,
+                uiState.leftScreenMode,
+                uiState.isZenModeActive,
+                uiState.hasProAccess
             ) {
                 if (!isRestingHomeScreen) return@pointerInput
                 var totalDragX = 0f
                 var totalDragY = 0f
+                var lockedAxis = 0 // 0=none, 1=horizontal, 2=vertical
+                var trackingLateral = false
+                var trackingDrawer = false
+                var velocityTracker: VelocityTracker? = null
+                val drawerDragSpanPx = (screenHeightPx * 0.36f).coerceAtLeast(180f)
+                val defaultSwipeUpOpensDrawer = !uiState.isSwipeUpEnabled ||
+                    uiState.swipeUpAction == "open_drawer" ||
+                    uiState.swipeUpAction == "open_keyboard"
+
                 detectDragGestures(
                     onDragStart = {
                         totalDragX = 0f
                         totalDragY = 0f
+                        lockedAxis = 0
+                        trackingLateral = false
+                        trackingDrawer = false
+                        velocityTracker = VelocityTracker()
                     },
                     onDragEnd = {
-                        if (!isRestingHomeScreen) return@detectDragGestures
+                        val vel = velocityTracker?.calculateVelocity() ?: androidx.compose.ui.unit.Velocity.Zero
+                        velocityTracker = null
+
+                        if (!isRestingHomeScreen && !trackingLateral && !trackingDrawer) {
+                            return@detectDragGestures
+                        }
+
+                        if (trackingLateral) {
+                            val shouldOpen = panelProgress.value >= LateralSpatialMath.OPEN_PROGRESS_THRESHOLD ||
+                                vel.x >= LateralSpatialMath.FLING_VELOCITY_THRESHOLD_PX
+                            val normVel = LateralSpatialMath.clampNormalizedVelocity(vel.x, screenWidthPx)
+                            if (shouldOpen) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                pendingPanelVelocity = normVel
+                                viewModel.warmUpLateralPanel()
+                                viewModel.openFeed()
+                            } else {
+                                scope.launch {
+                                    panelProgress.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = LateralSpatialMath.springSpatialCinematic,
+                                        initialVelocity = normVel
+                                    )
+                                }
+                            }
+                            return@detectDragGestures
+                        }
+
+                        if (trackingDrawer) {
+                            val shouldOpen = drawerProgress.value >= 0.22f || vel.y <= -480f
+                            val normVel = ((-vel.y) / drawerDragSpanPx).coerceIn(-3f, 3f)
+                            if (shouldOpen) {
+                                pendingDrawerVelocity = normVel
+                                viewModel.expandSearch()
+                                viewModel.openDrawer()
+                                try {
+                                    focusRequester.requestFocus()
+                                    keyboardController?.show()
+                                } catch (_: Exception) {}
+                            } else {
+                                scope.launch {
+                                    drawerProgress.animateTo(0f, drawerSpatialSpec, initialVelocity = normVel)
+                                }
+                            }
+                            return@detectDragGestures
+                        }
+
                         val absX = abs(totalDragX)
                         val absY = abs(totalDragY)
                         if (absY > absX && absY > 55f) {
-                            if (totalDragY < 0) { // Deslizar para CIMA
-                                if (uiState.isSwipeUpEnabled &&
-                                    uiState.swipeUpAction != "open_drawer" && uiState.swipeUpAction != "open_keyboard"
-                                ) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.executeGestureAction(uiState.swipeUpAction, context)
-                                } else {
-                                    viewModel.expandSearch()
-                                    viewModel.openDrawer()
-                                    try {
-                                        focusRequester.requestFocus()
-                                        keyboardController?.show()
-                                    } catch (_: Exception) {}
-                                }
-                            } else { // Deslizar para BAIXO
-                                if (uiState.isSwipeDownEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.executeGestureAction(uiState.swipeDownAction, context)
-                                }
+                            if (totalDragY < 0 && uiState.isSwipeUpEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.executeGestureAction(uiState.swipeUpAction, context)
+                            } else if (totalDragY > 0 && uiState.isSwipeDownEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.executeGestureAction(uiState.swipeDownAction, context)
                             }
                         } else if (absX > absY && absX > 55f) {
-                            if (totalDragX < 0) { // Deslizar para a ESQUERDA
-                                if (uiState.isSwipeLeftEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.executeGestureAction(uiState.swipeLeftAction, context)
-                                }
-                            } else { // Deslizar para a DIREITA
+                            if (totalDragX < 0 && uiState.isSwipeLeftEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.executeGestureAction(uiState.swipeLeftAction, context)
+                            } else if (totalDragX > 0) {
                                 if (uiState.leftScreenMode != "disabled" && !uiState.isZenModeActive) {
                                     viewModel.requirePro("Tela Lateral (−1)") {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -594,13 +718,43 @@ fun HomeScreen(
                         }
                     },
                     onDragCancel = {
+                        velocityTracker = null
+                        if (trackingLateral) {
+                            scope.launch { panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic) }
+                        }
+                        if (trackingDrawer) {
+                            scope.launch { drawerProgress.animateTo(0f, drawerSpatialSpec) }
+                        }
                         totalDragX = 0f
                         totalDragY = 0f
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
+                        velocityTracker?.addPosition(change.uptimeMillis, change.position)
                         totalDragX += dragAmount.x
                         totalDragY += dragAmount.y
+
+                        if (lockedAxis == 0) {
+                            val absX = abs(totalDragX)
+                            val absY = abs(totalDragY)
+                            if (absX > 14f || absY > 14f) {
+                                lockedAxis = if (absX >= absY) 1 else 2
+                                if (lockedAxis == 1 && totalDragX > 0f && uiState.leftScreenMode != "disabled" && !uiState.isZenModeActive && uiState.hasProAccess) {
+                                    trackingLateral = true
+                                    viewModel.warmUpLateralPanel()
+                                } else if (lockedAxis == 2 && totalDragY < 0f && defaultSwipeUpOpensDrawer) {
+                                    trackingDrawer = true
+                                }
+                            }
+                        }
+
+                        if (trackingLateral) {
+                            val p = (totalDragX / screenWidthPx).coerceIn(0f, 1f)
+                            scope.launch { panelProgress.snapTo(p) }
+                        } else if (trackingDrawer) {
+                            val p = ((-totalDragY) / drawerDragSpanPx).coerceIn(0f, 1f)
+                            scope.launch { drawerProgress.snapTo(p) }
+                        }
                     }
                 )
             }
@@ -623,8 +777,8 @@ fun HomeScreen(
             )
         }
 
-        // Centro da Tela Inicial: Relógio Tipográfico de Autor & Moldura de Foto Minimalista
-        if (!uiState.isSearchExpanded && !uiState.isDrawerOpen && uiState.searchQuery.isEmpty()) {
+        // Centro da Tela Inicial: Relógio Tipográfico de Autor, Dica de Primeiro Uso & Moldura de Foto Minimalista
+        if (!uiState.isSearchExpanded && !uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && drawerProgress.value <= 0.02f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -643,6 +797,15 @@ fun HomeScreen(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(bottom = if (uiState.isPhotoWidgetEnabled) 170.dp else 70.dp)
+                    )
+                }
+
+                if (!uiState.isFirstGestureHintDismissed) {
+                    FirstRunGestureCoachmark(
+                        onDismiss = { viewModel.dismissFirstGestureHint() },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (uiState.isPhotoWidgetEnabled) 252.dp else 108.dp)
                     )
                 }
 
@@ -691,14 +854,15 @@ fun HomeScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = uiState.isSearchExpanded || uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty(),
-            enter = fadeIn(animationSpec = Tessera.motion.fadeStandard),
-            exit = fadeOut(animationSpec = Tessera.motion.fadeQuick)
-        ) {
+        val isBackdropVisible = uiState.isSearchExpanded || uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        if (isBackdropVisible) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val base = if (uiState.isSearchExpanded) maxOf(drawerProgress.value, 1f) else drawerProgress.value
+                        alpha = (base * (1f - drawerPredictiveBack * 0.6f)).coerceIn(0f, 1f)
+                    }
                     .background(drawerBackdropBrush)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -712,21 +876,21 @@ fun HomeScreen(
             )
         }
 
-        // Gaveta Vertical de Aplicativos & Resultados
-        AnimatedVisibility(
-            visible = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty(),
-            enter = fadeIn(animationSpec = Tessera.motion.springSpatial) +
-                    slideInVertically(
-                        initialOffsetY = { it / 8 },
-                        animationSpec = Tessera.motion.springSpatialOffset
-                    ),
-            exit = fadeOut(animationSpec = Tessera.motion.springSpatial) +
-                    slideOutVertically(
-                        targetOffsetY = { it / 8 },
-                        animationSpec = Tessera.motion.springSpatialOffset
-                    ),
-            modifier = Modifier.fillMaxSize()
-        ) {
+        // Gaveta Vertical de Aplicativos & Resultados (1:1 GPU-tracked)
+        val isDrawerVisible = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        if (isDrawerVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = drawerProgress.value.coerceIn(0f, 1f)
+                        alpha = (p * (1f - drawerPredictiveBack * 0.55f)).coerceIn(0f, 1f)
+                        translationY = (1f - p) * (screenHeightPx * 0.14f)
+                        val s = 1f - (drawerPredictiveBack * 0.04f)
+                        scaleX = s
+                        scaleY = s
+                    }
+            ) {
             val isCategoriesVisible = uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && uiState.isAppCategoriesEnabled
             val drawerBottomPadding = if (isCategoriesVisible) 136.dp else 88.dp
 
@@ -762,18 +926,21 @@ fun HomeScreen(
                                     uiState.searchQuery.startsWith("@groq", ignoreCase = true)
                                 )
 
-                                // Se a busca tiver IA, contatos, arquivos, calculadora ou pasta, exibe esses resultados
+                                // Se a busca tiver IA, contatos, configurações, calculadora ou pasta, exibe esses resultados
                                 if (isAiSearchActive ||
                                     isAiCommand ||
                                     uiState.omniSearchResult != null ||
                                     uiState.calculatorResult != null ||
                                     uiState.matchingContacts.isNotEmpty() ||
+                                    uiState.matchingSettings.isNotEmpty() ||
                                     matchingFolder != null
                                 ) {
                                       LazyColumn(
                                           state = listState,
                                           contentPadding = PaddingValues(top = 10.dp, bottom = drawerBottomPadding),
-                                          modifier = Modifier.fillMaxSize(),
+                                          modifier = Modifier
+                                              .fillMaxSize()
+                                              .nestedScroll(drawerKeyboardDismissNestedScroll),
                                           verticalArrangement = Arrangement.Bottom
                                       ) {
                                         // Resposta IA (Gemini / Groq)
@@ -833,7 +1000,7 @@ fun HomeScreen(
                                                         fontWeight = FontWeight.Bold,
                                                         letterSpacing = 1.sp
                                                     ),
-                                                    color = TextSecondary,
+                                                    color = Tessera.palette.textSecondary,
                                                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
                                                 )
                                             }
@@ -844,6 +1011,35 @@ fun HomeScreen(
                                                 ContactListItem(
                                                     contact = contact,
                                                     onClick = { viewModel.callContact(contact.phoneNumber) }
+                                                )
+                                            }
+                                        }
+
+                                        // Atalhos Diretos de Configurações
+                                        if (uiState.calculatorResult == null && !isAiSearchActive && uiState.matchingSettings.isNotEmpty()) {
+                                            item(key = "settings_matches_header_empty") {
+                                                Text(
+                                                    text = "CONFIGURAÇÕES",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = 1.sp
+                                                    ),
+                                                    color = Tessera.palette.textSecondary,
+                                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                            items(
+                                                items = uiState.matchingSettings,
+                                                key = { "setting_empty_${it.id}" }
+                                            ) { settingItem ->
+                                                HomeSettingSearchItem(
+                                                    item = settingItem,
+                                                    onClick = {
+                                                        keyboardController?.hide()
+                                                        focusManager.clearFocus()
+                                                        viewModel.openSettingsAt(settingItem.targetSubScreen)
+                                                    }
                                                 )
                                             }
                                         }
@@ -900,7 +1096,9 @@ fun HomeScreen(
                                  LazyColumn(
                                      state = listState,
                                      contentPadding = PaddingValues(top = 10.dp, bottom = drawerBottomPadding),
-                                     modifier = Modifier.fillMaxSize(),
+                                     modifier = Modifier
+                                         .fillMaxSize()
+                                         .nestedScroll(drawerKeyboardDismissNestedScroll),
                                      verticalArrangement = if (uiState.searchQuery.isNotEmpty()) Arrangement.Bottom else Arrangement.Top
                                  ) {
                                     // Modo Calculadora isolado (@calc)
@@ -990,7 +1188,7 @@ fun HomeScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 letterSpacing = 1.sp
                                             ),
-                                            color = TextSecondary,
+                                            color = Tessera.palette.textSecondary,
                                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
                                         )
                                     }
@@ -1001,6 +1199,35 @@ fun HomeScreen(
                                         ContactListItem(
                                             contact = contact,
                                             onClick = { viewModel.callContact(contact.phoneNumber) }
+                                        )
+                                    }
+                                }
+
+                                // Atalhos Diretos de Configurações encontrados na busca
+                                if (!isCalcMode && !isContactsMode && uiState.matchingSettings.isNotEmpty()) {
+                                    item(key = "settings_matches_header") {
+                                        Text(
+                                            text = "CONFIGURAÇÕES",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.sp
+                                            ),
+                                            color = Tessera.palette.textSecondary,
+                                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    items(
+                                        items = uiState.matchingSettings,
+                                        key = { "setting_success_${it.id}" }
+                                    ) { settingItem ->
+                                        HomeSettingSearchItem(
+                                            item = settingItem,
+                                            onClick = {
+                                                keyboardController?.hide()
+                                                focusManager.clearFocus()
+                                                viewModel.openSettingsAt(settingItem.targetSubScreen)
+                                            }
                                         )
                                     }
                                 }
@@ -1049,7 +1276,7 @@ fun HomeScreen(
                                                       fontWeight = FontWeight.Bold,
                                                       letterSpacing = 1.sp
                                                   ),
-                                                  color = TextSecondary,
+                                                  color = Tessera.palette.textSecondary,
                                                   modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
                                               )
                                           }
@@ -1075,7 +1302,7 @@ fun HomeScreen(
 
                                       items(
                                          items = uiState.filteredApps,
-                                         key = { if (it.isShortcut) "shortcut_${it.packageName}_${it.shortcutId ?: it.label}" else "app_${it.packageName}" }
+                                         key = { it.uniqueKey }
                                      ) { app ->
                                      AppListItem(
                                          app = app,
@@ -1105,7 +1332,12 @@ fun HomeScreen(
                                              } else {
                                                  selectedAppForMenu = app
                                              }
-                                         }
+                                         },
+                                         modifier = Modifier.animateItem(
+                                             fadeInSpec = tween(160),
+                                             placementSpec = Tessera.motion.springStandard,
+                                             fadeOutSpec = tween(120)
+                                         )
                                      )
                                  }
                              }
@@ -1164,6 +1396,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
     }
 
@@ -1240,18 +1473,32 @@ fun HomeScreen(
         }
 
 
-        // Menu de Contexto do Aplicativo com Atalhos & Troca de Ícones
+        // Menu de Contexto do Aplicativo com Atalhos & Troca de Ícones (carregado em background sem travar a Main Thread)
         selectedAppForMenu?.let { app ->
+            var menuShortcuts by remember(app.uniqueKey) { mutableStateOf<List<com.tessera.launcher.ui.state.AppShortcutItem>>(emptyList()) }
+            var menuIconPacks by remember { mutableStateOf<List<com.tessera.launcher.data.helper.IconPackInfo>>(emptyList()) }
+
+            LaunchedEffect(app.uniqueKey, uiState.isAppShortcutsEnabled) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val loadedShortcuts = if (uiState.isAppShortcutsEnabled) {
+                        viewModel.getAppShortcuts(app.packageName, app.userSerialNumber)
+                    } else emptyList()
+                    val loadedPacks = viewModel.getInstalledIconPacks()
+                    menuShortcuts = loadedShortcuts
+                    menuIconPacks = loadedPacks
+                }
+            }
+
             AppContextMenu(
                 app = app,
-                shortcuts = if (uiState.isAppShortcutsEnabled) viewModel.getAppShortcuts(app.packageName) else emptyList(),
-                installedIconPacks = viewModel.getInstalledIconPacks(),
+                shortcuts = menuShortcuts,
+                installedIconPacks = menuIconPacks,
                 currentCustomIconPack = uiState.customAppIcons[app.packageName],
                 hasLinkedWidget = uiState.linkedAppWidgets.containsKey(app.packageName),
                 subscriptionTagLabel = uiState.subscriptionTagLabel,
                 isTrialTag = uiState.licenseStatus.isTrialActive,
                 onShortcutClick = { shortcut ->
-                    viewModel.launchShortcut(shortcut.packageName, shortcut.id)
+                    viewModel.launchShortcut(shortcut.packageName, shortcut.id, app.userSerialNumber)
                 },
                 onChangeIconPack = { packPkg ->
                     viewModel.requirePro("Troca de Ícones") {
@@ -1271,9 +1518,16 @@ fun HomeScreen(
                 },
                 onHideApp = {
                     viewModel.requirePro("Apps Ocultos") {
-                        viewModel.toggleHiddenApp(app.packageName)
-                        Toast.makeText(context, "${app.label} ocultado", Toast.LENGTH_SHORT).show()
-                        selectedAppForMenu = null
+                        if (uiState.hiddenAppsPin.isEmpty()) {
+                            selectedAppForMenu = null
+                            Toast.makeText(context, "Defina um PIN para proteger aplicativos ocultos", Toast.LENGTH_SHORT).show()
+                            viewModel.openSettings()
+                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.HIDDEN_APPS)
+                        } else {
+                            viewModel.toggleHiddenApp(app.packageName)
+                            Toast.makeText(context, "${app.label} ocultado", Toast.LENGTH_SHORT).show()
+                            selectedAppForMenu = null
+                        }
                     }
                 },
                 onDismiss = { selectedAppForMenu = null },
@@ -1497,20 +1751,47 @@ fun HomeScreen(
                         clip = true
                     }
                 }
-                    .pointerInput(Unit) {
+                    .pointerInput(screenWidthPx, uiState.isFeedOpen) {
                         var totalDragX = 0f
+                        var velocityTracker: VelocityTracker? = null
                         detectHorizontalDragGestures(
-                            onDragStart = { totalDragX = 0f },
+                            onDragStart = {
+                                totalDragX = 0f
+                                velocityTracker = VelocityTracker()
+                            },
                             onDragEnd = {
-                                if (totalDragX < -80f) {
+                                val vx = velocityTracker?.calculateVelocity()?.x ?: 0f
+                                velocityTracker = null
+                                val shouldClose = panelProgress.value < LateralSpatialMath.CLOSE_PROGRESS_THRESHOLD ||
+                                    vx <= -LateralSpatialMath.FLING_VELOCITY_THRESHOLD_PX
+                                val normVel = LateralSpatialMath.clampNormalizedVelocity(vx, screenWidthPx)
+                                if (shouldClose) {
+                                    pendingPanelVelocity = normVel
+                                    viewModel.closeFeed()
+                                } else {
                                     scope.launch {
-                                        panelProgress.animateTo(0f, LateralSpatialMath.springSpatialCinematic)
-                                        viewModel.closeFeed()
+                                        panelProgress.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = LateralSpatialMath.springSpatialCinematic,
+                                            initialVelocity = normVel
+                                        )
                                     }
                                 }
                             },
-                            onHorizontalDrag = { _, dragAmount ->
+                            onDragCancel = {
+                                velocityTracker = null
+                                scope.launch {
+                                    panelProgress.animateTo(1f, LateralSpatialMath.springSpatialCinematic)
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker?.addPosition(change.uptimeMillis, change.position)
                                 totalDragX += dragAmount
+                                val nextProgress = (1f + totalDragX / screenWidthPx).coerceIn(0f, 1f)
+                                scope.launch {
+                                    panelProgress.snapTo(nextProgress)
+                                }
                             }
                         )
                     }
@@ -1683,10 +1964,16 @@ fun HomeScreen(
                                         isLightMode = uiState.isLightMode,
                                         onSourceSelected = { },
                                         onPostClick = { url ->
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            val cleanUrl = url.trim()
+                                            if (cleanUrl.startsWith("https://", ignoreCase = true) ||
+                                                cleanUrl.startsWith("http://", ignoreCase = true)
+                                            ) {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
+                                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                runCatching { context.startActivity(intent) }
                                             }
-                                            runCatching { context.startActivity(intent) }
                                         },
                                         onRefresh = { viewModel.refreshFeed() },
                                         onOpenSettings = {
@@ -1716,7 +2003,15 @@ fun HomeScreen(
         AnimatedVisibility(
             visible = uiState.isSettingsOpen,
             enter = fadeIn(animationSpec = Tessera.motion.fadeStandard),
-            exit = fadeOut(animationSpec = Tessera.motion.fadeQuick)
+            exit = fadeOut(animationSpec = Tessera.motion.fadeQuick),
+            modifier = Modifier.graphicsLayer {
+                if (settingsPredictiveBack > 0.001f) {
+                    val s = 1f - 0.07f * settingsPredictiveBack
+                    scaleX = s
+                    scaleY = s
+                    alpha = 1f - 0.22f * settingsPredictiveBack
+                }
+            }
         ) {
             SettingsScreen(
                 viewModel = viewModel,
@@ -1846,11 +2141,62 @@ fun HomeScreen(
 
         // Diálogo de Recuperação de Modo de Segurança
         if (uiState.isSafeModeRecoveryOpen) {
+            val safeVersionName = remember { runCatching { BuildConfig.VERSION_NAME }.getOrDefault("4.2.0") }
+            val safeVersionCode = remember { runCatching { BuildConfig.VERSION_CODE }.getOrDefault(76) }
             AlertDialog(
                 onDismissRequest = { viewModel.dismissSafeModeRecovery() },
                 title = { Text("Recuperação do Launcher") },
                 text = {
-                    Text("O Tessera Launcher detectou falhas consecutivas e ativou o Modo de Segurança temporário para evitar bloqueios. Deseja redefinir os layouts e configurações para o padrão estável?")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "O Tessera Launcher detectou falhas consecutivas e ativou o Modo de Segurança temporário para evitar bloqueios. Deseja redefinir os layouts e configurações visuais para o padrão estável?"
+                        )
+                        uiState.lastCrashSummary?.let { summary ->
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    val report = TesseraCrashHandler.buildDiagnosticReport(
+                                        context = context,
+                                        versionName = safeVersionName,
+                                        versionCode = safeVersionCode,
+                                        installedAppsCount = uiState.allInstalledApps.size,
+                                        themeMode = uiState.themeMode
+                                    )
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Tessera Crash Log", report))
+                                    Toast.makeText(context, "Diagnóstico copiado!", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("Copiar Log")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val issueUrl = BillingConfig.buildGitHubIssueUrl(
+                                        versionName = safeVersionName,
+                                        versionCode = safeVersionCode,
+                                        sdkInt = Build.VERSION.SDK_INT,
+                                        deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                                        crashSummary = TesseraCrashHandler.getLastCrashReport(context)
+                                    )
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        })
+                                    }
+                                }
+                            ) {
+                                Text("Reportar Bug")
+                            }
+                        }
+                    }
                 },
                 confirmButton = {
                     TextButton(
@@ -1884,11 +2230,50 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ContactListItem(
-    contact: ContactInfo,
+private fun FirstRunGestureCoachmark(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = Tessera.palette
+    Surface(
+        shape = CircleShape,
+        color = palette.surface.copy(alpha = if (palette.isLight) 0.94f else 0.88f),
+        border = BorderStroke(1.dp, palette.surfaceBorder),
+        modifier = modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Deslize ↑ para apps • Deslize → para Central",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary
+            )
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Fechar dica de gestos",
+                tint = palette.textSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeSettingSearchItem(
+    item: SettingIndexItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = Tessera.palette
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1897,20 +2282,82 @@ private fun ContactListItem(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 24.dp, vertical = 7.dp),
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF222632)),
+                .background(palette.surfaceSubtle),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = item.title,
+                tint = palette.accent,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Configurações • ${item.sectionName}",
+                fontSize = 11.5.sp,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = palette.textTertiary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun ContactListItem(
+    contact: ContactInfo,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = Tessera.palette
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(palette.surfaceSubtle),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.Person,
                 contentDescription = null,
-                tint = TextPrimary,
+                tint = palette.textPrimary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1924,22 +2371,22 @@ private fun ContactListItem(
                     fontWeight = FontWeight.Medium,
                     fontSize = 15.sp
                 ),
-                color = TextPrimary,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = contact.phoneNumber,
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 maxLines = 1
             )
         }
 
         Icon(
             imageVector = Icons.Outlined.Phone,
-            contentDescription = "Ligar",
-            tint = TextPrimary,
+            contentDescription = "Ligar para ${contact.name}",
+            tint = palette.accent,
             modifier = Modifier.size(18.dp)
         )
     }

@@ -183,6 +183,8 @@ class FeedRepository(
                 cachePosts(sorted)
                 FeedResult.Success(sorted)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Feed fetch failed", e)
             val fallback = cachedJson?.let { parseCachedPosts(it, includeAiSummary = allowAiSummary) } ?: emptyList()
@@ -194,33 +196,79 @@ class FeedRepository(
         }
     }
 
+    private fun isSafeWebUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val trimmed = rawUrl.trim()
+        return trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+    }
+
     private fun httpGet(urlString: String): String? {
+        if (!urlString.trim().startsWith("https://", ignoreCase = true)) {
+            Log.w(TAG, "Blocked non-HTTPS feed source: $urlString")
+            return null
+        }
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT
                 readTimeout = READ_TIMEOUT
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/json, application/xml, text/xml, application/atom+xml, */*")
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/xml, text/xml, application/atom+xml, application/rss+xml, */*")
                 setRequestProperty("Accept-Encoding", "gzip")
                 setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
                 setRequestProperty("User-Agent", USER_AGENT)
             }
 
-            val responseCode = connection.responseCode
+            var responseCode = connection.responseCode
+            if (responseCode in 301..308) {
+                val redirectLoc = connection.getHeaderField("Location")?.trim()
+                if (redirectLoc != null && redirectLoc.startsWith("https://", ignoreCase = true)) {
+                    connection.disconnect()
+                    connection = (URL(redirectLoc).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = CONNECT_TIMEOUT
+                        readTimeout = READ_TIMEOUT
+                        instanceFollowRedirects = false
+                        setRequestProperty("Accept-Encoding", "gzip")
+                        setRequestProperty("User-Agent", USER_AGENT)
+                    }
+                    responseCode = connection.responseCode
+                }
+            }
+
             if (responseCode !in 200..299) {
                 Log.w(TAG, "HTTP $responseCode from $urlString")
                 return null
             }
 
-            val inputStream = if (connection.contentEncoding?.equals("gzip", true) == true) {
+            val rawStream = if (connection.contentEncoding?.equals("gzip", true) == true) {
                 GZIPInputStream(connection.inputStream)
             } else {
                 connection.inputStream
             }
 
-            BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { it.readText() }
+            // Limite rígido de 2 MB em memória contra respostas gigantescas / zip-bombs
+            val maxBytes = 2 * 1024 * 1024
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            rawStream.use { stream ->
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    val allowed = (maxBytes - total).coerceAtLeast(0)
+                    if (allowed <= 0) break
+                    val toWrite = minOf(read, allowed)
+                    out.write(buf, 0, toWrite)
+                    total += toWrite
+                    if (total >= maxBytes) break
+                }
+            }
+            out.toString(Charsets.UTF_8.name())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "HTTP GET failed: $urlString", e)
             null
@@ -231,53 +279,112 @@ class FeedRepository(
 
     private fun parseStandardRss(xml: String, defaultAuthor: String, source: FeedSource): List<FeedPost> {
         val posts = mutableListOf<FeedPost>()
-        val isAtom = xml.contains("<feed") || xml.contains("<entry")
-        val itemRegex = if (isAtom) Regex("<entry[\\s\\S]*?</entry>") else Regex("<item[\\s\\S]*?</item>")
-        val titleRegex = Regex("<title(?:[^>]*)>([\\s\\S]*?)</title>")
-        val linkRegex = if (isAtom) Regex("<link[^>]+href=[\"']([^\"']+)[\"']") else Regex("<link>([^<]+)</link>")
-        val descRegex = Regex("<(?:description|summary|content:encoded|content)(?:[^>]*)>([\\s\\S]*?)</(?:description|summary|content:encoded|content)>")
-        val pubDateRegex = Regex("<(?:pubDate|updated|dc:date)>([^<]+)</(?:pubDate|updated|dc:date)>")
-        val authorRegex = Regex("<(?:author|dc:creator)>\\s*(?:<name>)?([^<]+)(?:</name>)?</(?:author|dc:creator)>")
-        val thumbRegex = Regex("(?:url=[\"']([^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']|<media:content[^>]+url=[\"']([^\"']+)[\"']|<img[^>]+src=[\"']([^\"']+)[\"'])")
-
-        for (match in itemRegex.findAll(xml)) {
-            val item = match.value
-            val rawTitle = titleRegex.find(item)?.groupValues?.getOrNull(1) ?: continue
-            val title = formatFeedText(rawTitle)
-            if (title.isBlank()) continue
-
-            val link = linkRegex.find(item)?.groupValues?.getOrNull(1)?.trim() ?: ""
-            val rawDesc = descRegex.find(item)?.groupValues?.getOrNull(1) ?: ""
-            val body = formatFeedText(rawDesc, titleToDeduplicate = title).take(450)
-            val author = authorRegex.find(item)?.groupValues?.getOrNull(1)?.trim()?.let { formatFeedText(it) }?.ifBlank { defaultAuthor } ?: defaultAuthor
-
-            val dateStr = pubDateRegex.find(item)?.groupValues?.getOrNull(1)?.trim() ?: ""
-            val timestamp = parseRssDate(dateStr)
-
-            val thumb = thumbRegex.find(item)?.let { m ->
-                m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
-                    ?: m.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
-                    ?: m.groupValues.getOrNull(3)?.takeIf { it.isNotBlank() }
+        val imgSrcRegex = Regex("<img[^>]+src=[\"'](https?://[^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        try {
+            val factory = org.xmlpull.v1.XmlPullParserFactory.newInstance().apply {
+                isNamespaceAware = false
             }
+            val parser = factory.newPullParser()
+            parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            parser.setInput(java.io.StringReader(xml))
 
-            val id = (link.ifBlank { title }).hashCode().toString()
+            var inEntry = false
+            var currentTag = ""
+            var rawTitle = ""
+            var rawLink = ""
+            var rawDesc = ""
+            var rawAuthor = ""
+            var rawDate = ""
+            var rawThumb: String? = null
 
-            posts.add(
-                FeedPost(
-                    id = "rss_$id",
-                    source = source,
-                    author = author,
-                    authorHandle = "",
-                    title = title,
-                    body = body,
-                    subreddit = null,
-                    score = 0,
-                    commentCount = 0,
-                    url = link,
-                    thumbnailUrl = thumb,
-                    createdAt = timestamp
-                )
-            )
+            var eventType = parser.eventType
+            while (eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && posts.size < 40) {
+                when (eventType) {
+                    org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                        val name = parser.name.lowercase()
+                        if (name == "item" || name == "entry") {
+                            inEntry = true
+                            rawTitle = ""
+                            rawLink = ""
+                            rawDesc = ""
+                            rawAuthor = ""
+                            rawDate = ""
+                            rawThumb = null
+                        } else if (inEntry) {
+                            currentTag = name
+                            when (name) {
+                                "link" -> {
+                                    val href = parser.getAttributeValue(null, "href")
+                                    val rel = parser.getAttributeValue(null, "rel")
+                                    if (!href.isNullOrBlank() && (rel == null || rel == "alternate") && rawLink.isBlank()) {
+                                        rawLink = href.trim()
+                                    }
+                                }
+                                "enclosure", "media:content", "media:thumbnail" -> {
+                                    val mediaUrl = parser.getAttributeValue(null, "url")
+                                    val mediaType = parser.getAttributeValue(null, "type").orEmpty()
+                                    if (rawThumb == null && isSafeWebUrl(mediaUrl) &&
+                                        (mediaType.startsWith("image/", true) ||
+                                            mediaUrl!!.contains(Regex("\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)) ||
+                                            name.startsWith("media:"))
+                                    ) {
+                                        rawThumb = mediaUrl.trim()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    org.xmlpull.v1.XmlPullParser.TEXT, org.xmlpull.v1.XmlPullParser.CDSECT -> {
+                        if (inEntry && currentTag.isNotEmpty()) {
+                            val text = parser.text.orEmpty()
+                            when (currentTag) {
+                                "title" -> if (rawTitle.isBlank()) rawTitle = text
+                                "link" -> if (rawLink.isBlank() && text.isNotBlank()) rawLink = text.trim()
+                                "description", "summary", "content:encoded", "content" -> {
+                                    if (text.length > rawDesc.length) rawDesc = text
+                                }
+                                "author", "dc:creator", "name" -> if (rawAuthor.isBlank() && text.isNotBlank()) rawAuthor = text
+                                "pubdate", "updated", "published", "dc:date" -> if (rawDate.isBlank() && text.isNotBlank()) rawDate = text.trim()
+                            }
+                        }
+                    }
+                    org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                        val name = parser.name.lowercase()
+                        if (name == "item" || name == "entry") {
+                            inEntry = false
+                            val title = formatFeedText(rawTitle)
+                            if (title.isNotBlank()) {
+                                val safeLink = rawLink.takeIf { isSafeWebUrl(it) }.orEmpty()
+                                val body = formatFeedText(rawDesc, titleToDeduplicate = title).take(450)
+                                val author = formatFeedText(rawAuthor).ifBlank { defaultAuthor }
+                                val timestamp = parseRssDate(rawDate)
+                                val thumb = rawThumb ?: imgSrcRegex.find(rawDesc)?.groupValues?.getOrNull(1)
+                                val id = (safeLink.ifBlank { title }).hashCode().toString()
+                                posts.add(
+                                    FeedPost(
+                                        id = "rss_$id",
+                                        source = source,
+                                        author = author,
+                                        authorHandle = "",
+                                        title = title,
+                                        body = body,
+                                        subreddit = null,
+                                        score = 0,
+                                        commentCount = 0,
+                                        url = safeLink,
+                                        thumbnailUrl = thumb?.takeIf { isSafeWebUrl(it) },
+                                        createdAt = timestamp
+                                    )
+                                )
+                            }
+                        }
+                        currentTag = ""
+                    }
+                }
+                eventType = parser.next()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "RSS XML parse warning", e)
         }
         return posts
     }

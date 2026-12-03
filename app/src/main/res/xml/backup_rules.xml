@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="tessera_secure_vault.xml" />
     <exclude domain="sharedpref" path="tessera_license_vault.xml" />
     <exclude domain="sharedpref" path="tessera_crash_guard.xml" />
 </full-backup-content>

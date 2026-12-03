@@ -340,9 +340,11 @@ fun LicenseScreen(
     }
 
     fun openSupportEmail(subject: String) {
+        val email = BillingConfig.SUPPORT_EMAIL?.trim().orEmpty()
+        if (email.isEmpty()) return
         runCatching {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:${BillingConfig.SUPPORT_EMAIL}")
+                data = Uri.parse("mailto:$email")
                 putExtra(Intent.EXTRA_SUBJECT, subject)
             }
             context.startActivity(intent)
@@ -821,43 +823,47 @@ private fun AppleProThankYouExperience(
                             )
                         }
 
-                        HorizontalDivider(
-                            color = cardBorder,
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(start = 66.dp, end = 16.dp)
-                        )
+                        if (BillingConfig.isWhatsAppConfigured()) {
+                            HorizontalDivider(
+                                color = cardBorder,
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(start = 66.dp, end = 16.dp)
+                            )
 
-                        AppleProGroupedActionRow(
-                            icon = Icons.Outlined.SupportAgent,
-                            title = "Suporte prioritário via WhatsApp",
-                            subtitle = "Atendimento direto para assinantes Pro",
-                            isLight = isLight,
-                            textPrimary = textPrimary,
-                            textSecondary = textSecondary,
-                            onClick = {
-                                val waUrl = BillingConfig.buildWhatsAppPurchaseUrl(
-                                    planTitle = "Suporte Pro (${status.activationTypeLabel})",
-                                    priceLabel = "Assinante Ativo"
-                                )
-                                onOpenBrowserUrl(waUrl)
-                            }
-                        )
+                            AppleProGroupedActionRow(
+                                icon = Icons.Outlined.SupportAgent,
+                                title = "Suporte prioritário via WhatsApp",
+                                subtitle = "Atendimento direto para assinantes Pro",
+                                isLight = isLight,
+                                textPrimary = textPrimary,
+                                textSecondary = textSecondary,
+                                onClick = {
+                                    val waUrl = BillingConfig.buildWhatsAppPurchaseUrl(
+                                        planTitle = "Suporte Pro (${status.activationTypeLabel})",
+                                        priceLabel = "Assinante Ativo"
+                                    )
+                                    onOpenBrowserUrl(waUrl)
+                                }
+                            )
+                        }
 
-                        HorizontalDivider(
-                            color = cardBorder,
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(start = 66.dp, end = 16.dp)
-                        )
+                        if (BillingConfig.isEmailConfigured()) {
+                            HorizontalDivider(
+                                color = cardBorder,
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(start = 66.dp, end = 16.dp)
+                            )
 
-                        AppleProGroupedActionRow(
-                            icon = Icons.Outlined.Email,
-                            title = "Suporte por E-mail",
-                            subtitle = BillingConfig.SUPPORT_EMAIL,
-                            isLight = isLight,
-                            textPrimary = textPrimary,
-                            textSecondary = textSecondary,
-                            onClick = onOpenSupportEmail
-                        )
+                            AppleProGroupedActionRow(
+                                icon = Icons.Outlined.Email,
+                                title = "Suporte por E-mail",
+                                subtitle = BillingConfig.SUPPORT_EMAIL.orEmpty(),
+                                isLight = isLight,
+                                textPrimary = textPrimary,
+                                textSecondary = textSecondary,
+                                onClick = onOpenSupportEmail
+                            )
+                        }
                     }
                 }
 
@@ -1010,7 +1016,7 @@ private fun CompactKeyActivationForm(
                 Box(modifier = Modifier.weight(1f)) {
                     if (inputKey.isEmpty()) {
                         Text(
-                            text = "TESS-XXXX-XXXX-XXXX",
+                            text = "TESS-LIFE-XXXX-...",
                             style = TextStyle(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 13.5.sp,
@@ -1421,7 +1427,7 @@ private fun StandardLicenseStorefront(
                             Box(modifier = Modifier.weight(1f)) {
                                 if (inputKey.isEmpty()) {
                                     Text(
-                                        text = "TESS-XXXX-XXXX-XXXX",
+                                        text = "TESS-LIFE-XXXX-...",
                                         style = TextStyle(
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 14.sp,
@@ -1770,51 +1776,54 @@ private fun StandardLicenseStorefront(
                         Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = textSecondary, modifier = Modifier.size(16.dp))
                     }
 
-                    HorizontalDivider(color = cardBorder, thickness = 1.dp)
+                    if (BillingConfig.isEmailConfigured()) {
+                        HorizontalDivider(color = cardBorder, thickness = 1.dp)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                            data = Uri.parse("mailto:${BillingConfig.SUPPORT_EMAIL}")
-                                            putExtra(Intent.EXTRA_SUBJECT, "Tessera Launcher — Suporte de Licença")
-                                        }
-                                        context.startActivity(intent)
-                                    }
-                                }
-                            )
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (isLight) Color(0xFFE8E4D8) else Color(0xFF191922)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        runCatching {
+                                            val email = BillingConfig.SUPPORT_EMAIL.orEmpty()
+                                            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                                                data = Uri.parse("mailto:$email")
+                                                putExtra(Intent.EXTRA_SUBJECT, "Tessera Launcher — Suporte de Licença")
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                )
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.Email, null, tint = textPrimary, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isLight) Color(0xFFE8E4D8) else Color(0xFF191922)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Email, null, tint = textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Suporte por E-mail",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = BillingConfig.SUPPORT_EMAIL.orEmpty(),
+                                    fontSize = 12.sp,
+                                    color = textSecondary
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = textSecondary, modifier = Modifier.size(16.dp))
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Suporte por E-mail",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = BillingConfig.SUPPORT_EMAIL,
-                                fontSize = 12.sp,
-                                color = textSecondary
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = textSecondary, modifier = Modifier.size(16.dp))
                     }
                 }
             }

@@ -25,7 +25,7 @@ class AiEngine {
         private const val TAG = "AiEngine"
         private const val GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
         private const val GROQ_MODELS_ENDPOINT = "https://api.groq.com/openai/v1/models"
-        private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+        private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
         private const val SYSTEM_PROMPT = "Responda de forma extremamente concisa, direta e objetiva em no máximo 2 ou 3 frases em Português do Brasil. Sem introduções vazias ou saudações."
 
         // Modelos candidatos ordenados por prioridade (inteligência máxima + desempenho em tiers gratuitos)
@@ -41,14 +41,14 @@ class AiEngine {
         )
     }
 
-    private val answerCache = ConcurrentHashMap<String, String>()
+    private val answerCache = android.util.LruCache<String, String>(60)
 
     @Volatile
     private var resolvedGroqModel: String? = null
 
     fun resetGroqModel() {
         resolvedGroqModel = null
-        answerCache.clear()
+        answerCache.evictAll()
     }
 
     suspend fun query(
@@ -63,7 +63,7 @@ class AiEngine {
 
         // Cache em memória
         val cacheKey = "${provider}_${cleanPrompt.lowercase()}"
-        val cached = answerCache[cacheKey]
+        val cached = answerCache.get(cacheKey)
         if (cached != null) {
             return@withContext AiAnswerResult.Success(cached, if (provider.equals("GEMINI", true)) "Gemini Flash" else "Groq IA")
         }
@@ -168,7 +168,7 @@ class AiEngine {
             when (result) {
                 is GroqCallResult.Success -> {
                     resolvedGroqModel = model
-                    answerCache[cacheKey] = result.answer
+                    answerCache.put(cacheKey, result.answer)
                     return AiAnswerResult.Success(result.answer, "Groq IA")
                 }
                 is GroqCallResult.AuthError -> {
@@ -313,8 +313,7 @@ class AiEngine {
     private fun queryGemini(prompt: String, apiKey: String, cacheKey: String): AiAnswerResult {
         var connection: HttpURLConnection? = null
         try {
-            val endpoint = "$GEMINI_BASE_URL?key=${apiKey.trim()}"
-            val url = URL(endpoint)
+            val url = URL(GEMINI_BASE_URL)
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 7000
@@ -322,6 +321,7 @@ class AiEngine {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey.trim())
             }
 
             val fullPrompt = "$SYSTEM_PROMPT\n\nPergunta: $prompt"
@@ -364,7 +364,7 @@ class AiEngine {
                     val answerText = parts?.optJSONObject(0)?.optString("text")?.trim()
 
                     if (!answerText.isNullOrBlank()) {
-                        answerCache[cacheKey] = answerText
+                        answerCache.put(cacheKey, answerText)
                         return AiAnswerResult.Success(answerText, "Gemini Flash")
                     }
                 }

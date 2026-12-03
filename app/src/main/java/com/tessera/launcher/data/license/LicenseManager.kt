@@ -5,8 +5,13 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import com.tessera.launcher.data.preference.SecureVaultPreferences
+import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.SecureRandom
+import java.security.PublicKey
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -62,6 +67,15 @@ sealed interface LicenseActivationResult {
     data class ExpiredKey(val message: String) : LicenseActivationResult
 }
 
+@Immutable
+data class VerifiedOnlineToken(
+    val paymentId: String,
+    val email: String,
+    val planId: String,
+    val activatedAtMs: Long,
+    val expiresAtMs: Long?
+)
+
 interface TimeProvider {
     fun currentTimeMillis(): Long
     fun elapsedRealtimeMillis(): Long
@@ -90,12 +104,14 @@ interface LicenseStorage {
 
 class PrefsLicenseStorage(context: Context) : LicenseStorage {
 
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val secureVault = SecureVaultPreferences(appContext)
 
     private val deviceBindingId: String = runCatching {
         Settings.Secure.getString(
-            context.applicationContext.contentResolver,
+            appContext.contentResolver,
             Settings.Secure.ANDROID_ID
         )
     }.getOrNull().orEmpty().ifBlank { "tessera-default-device" }
@@ -148,7 +164,7 @@ class PrefsLicenseStorage(context: Context) : LicenseStorage {
     private fun computeSeal(snapshot: VaultSnapshot): String {
         val sortedHashes = snapshot.usedKeyHashes.sorted().joinToString(",")
         val payload = buildString {
-            append(deviceBindingId)
+            append("v2|").append(deviceBindingId)
             append('|').append(snapshot.trialStartedAtMs)
             append('|').append(snapshot.lastSeenWallMs)
             append('|').append(snapshot.lastSeenElapsedMs)
@@ -157,7 +173,9 @@ class PrefsLicenseStorage(context: Context) : LicenseStorage {
             append('|').append(snapshot.expiresAtMs ?: NO_EXPIRY)
             append('|').append(sortedHashes)
         }
-        return LicenseManager.hmacSha256Hex(VAULT_HMAC_KEY, payload)
+        // Usa chave HMAC hardware-backed do Android Keystore (não exportável)
+        return secureVault.computeDeviceHmacHex(payload)
+            ?: LicenseManager.sha256Hex("$deviceBindingId|$payload")
     }
 
     companion object {
@@ -171,51 +189,62 @@ class PrefsLicenseStorage(context: Context) : LicenseStorage {
         private const val KEY_USED_KEY_HASHES = "used_key_hashes"
         private const val KEY_VAULT_SEAL = "vault_seal"
         private const val NO_EXPIRY = -1L
-        private const val VAULT_HMAC_KEY = "Tessera::Vault#Integrity!2026\$Seal"
     }
 }
 
+/**
+ * Gerenciador Criptográfico Assimétrico (ECDSA P-256 / SHA256withECDSA) do Tessera Launcher.
+ *
+ * O APK contém EXCLUSIVAMENTE a Chave Pública X.509 P-256 — nenhuma chave privada ou segredo
+ * simétrico existe no aplicativo cliente, impossibilitando a criação de keygens a partir do APK.
+ */
 class LicenseManager(
     private val storage: LicenseStorage,
-    private val timeProvider: TimeProvider = SystemTimeProvider()
+    private val timeProvider: TimeProvider = SystemTimeProvider(),
+    private val publicKeySpkiBase64: String = PUBLIC_KEY_SPKI_B64
 ) {
     constructor(context: Context) : this(
         storage = PrefsLicenseStorage(context.applicationContext),
-        timeProvider = SystemTimeProvider()
+        timeProvider = SystemTimeProvider(),
+        publicKeySpkiBase64 = PUBLIC_KEY_SPKI_B64
     )
+
+    private val resolvedPublicKey: PublicKey? by lazy {
+        decodePublicKey(publicKeySpkiBase64)
+    }
 
     companion object {
         internal const val BASE32_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        internal const val ECDSA_SIG_BASE32_LEN = 103
+        private const val COMPACT_TOTAL_ALNUM_LEN = 4 + 4 + 4 + ECDSA_SIG_BASE32_LEN // 115 chars
         private const val KEY_PREFIX = "TESS"
-        private const val SECRET_KEY = "Tessera::2026::Edt0r1al#Launch!Vault\$K3y"
         private const val DAY_MS = 24L * 60L * 60L * 1000L
         private const val HOUR_MS = 60L * 60L * 1000L
         private const val CLOCK_ROLLBACK_TOLERANCE_MS = 5L * 60L * 1000L
 
-        private val secureRandom = SecureRandom()
+        /**
+         * Chave Pública Oficial X.509 SubjectPublicKeyInfo (ECDSA prime256v1 / P-256).
+         * A chave privada correspondente reside apenas no Cloudflare Worker Secret e no ferramental admin.
+         */
+        const val PUBLIC_KEY_SPKI_B64 =
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5XowBhqkxRpiPdi+sXOy2j9bq9/hLBfzImwVPZu3zl5vWlqtgUzvg1NNPeOJGbkCSFKoSTY8tKL3cbZhds4M+w=="
 
         fun normalizeKeyInput(raw: String): String {
             val cleaned = raw.uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "")
-            return if (cleaned.length == 16 && cleaned.startsWith(KEY_PREFIX)) {
-                "${cleaned.substring(0, 4)}-${cleaned.substring(4, 8)}-${cleaned.substring(8, 12)}-${cleaned.substring(12, 16)}"
+            return if (cleaned.length == COMPACT_TOTAL_ALNUM_LEN && cleaned.startsWith(KEY_PREFIX)) {
+                "${cleaned.substring(0, 4)}-${cleaned.substring(4, 8)}-${cleaned.substring(8, 12)}-${cleaned.substring(12)}"
             } else {
                 raw.trim().uppercase(Locale.US)
             }
         }
 
-        internal fun hmacSha256Bytes(secret: String, message: String): ByteArray {
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
-            return mac.doFinal(message.toByteArray(Charsets.UTF_8))
-        }
-
-        internal fun hmacSha256Hex(secret: String, message: String): String {
-            val bytes = hmacSha256Bytes(secret, message)
-            val sb = StringBuilder(bytes.size * 2)
-            for (b in bytes) {
-                sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+        fun maskKey(normalizedKey: String): String {
+            val parts = normalizedKey.split("-")
+            return if (parts.size == 4 && parts[3].length >= 4) {
+                "${parts[0]}-${parts[1]}-••••-${parts[3].takeLast(4)}"
+            } else {
+                "TESS-••••"
             }
-            return sb.toString()
         }
 
         internal fun sha256Hex(message: String): String {
@@ -227,43 +256,119 @@ class LicenseManager(
             return sb.toString()
         }
 
-        fun computeSignature(keyType: LicenseKeyType, data4: String): String {
-            val digest = hmacSha256Bytes(SECRET_KEY, "${keyType.code}-$data4")
-            val top24 = ((digest[0].toInt() and 0xFF) shl 16) or
-                ((digest[1].toInt() and 0xFF) shl 8) or
-                (digest[2].toInt() and 0xFF)
-            val c0 = BASE32_ALPHABET[(top24 ushr 19) and 0x1F]
-            val c1 = BASE32_ALPHABET[(top24 ushr 14) and 0x1F]
-            val c2 = BASE32_ALPHABET[(top24 ushr 9) and 0x1F]
-            val c3 = BASE32_ALPHABET[(top24 ushr 4) and 0x1F]
-            return "$c0$c1$c2$c3"
+        internal fun hmacSha256Hex(secret: String, message: String): String {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            val bytes = mac.doFinal(message.toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(bytes.size * 2)
+            for (b in bytes) {
+                sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+            }
+            return sb.toString()
         }
 
-        fun generateKey(type: LicenseKeyType, giftDays: Int = BillingConfig.GIFT_MAX_DAYS): String {
-            val data4 = buildString(4) {
-                if (type == LicenseKeyType.GIFT) {
-                    require(giftDays in BillingConfig.GIFT_MIN_DAYS..BillingConfig.GIFT_MAX_DAYS) {
-                        "Chaves cortesia devem ter entre ${BillingConfig.GIFT_MIN_DAYS} e ${BillingConfig.GIFT_MAX_DAYS} dias."
+        internal fun encodeBase32Sig64(bytes64: ByteArray): String {
+            require(bytes64.size == 64) { "Assinatura IEEE P1363 P-256 deve ter 64 bytes." }
+            val sb = StringBuilder(ECDSA_SIG_BASE32_LEN)
+            var bitBuffer = 0
+            var bitsInBuffer = 0
+            for (b in bytes64) {
+                bitBuffer = (bitBuffer shl 8) or (b.toInt() and 0xFF)
+                bitsInBuffer += 8
+                while (bitsInBuffer >= 5) {
+                    bitsInBuffer -= 5
+                    sb.append(BASE32_ALPHABET[(bitBuffer ushr bitsInBuffer) and 0x1F])
+                }
+            }
+            if (bitsInBuffer > 0) {
+                sb.append(BASE32_ALPHABET[(bitBuffer shl (5 - bitsInBuffer)) and 0x1F])
+            }
+            return sb.toString()
+        }
+
+        internal fun decodeBase32Sig64(sigBase32: String): ByteArray? {
+            if (sigBase32.length != ECDSA_SIG_BASE32_LEN) return null
+            val out = ByteArray(64)
+            var bitBuffer = 0
+            var bitsInBuffer = 0
+            var outIdx = 0
+            for (ch in sigBase32) {
+                val idx = BASE32_ALPHABET.indexOf(ch)
+                if (idx < 0) return null
+                bitBuffer = (bitBuffer shl 5) or idx
+                bitsInBuffer += 5
+                while (bitsInBuffer >= 8 && outIdx < 64) {
+                    bitsInBuffer -= 8
+                    out[outIdx++] = ((bitBuffer ushr bitsInBuffer) and 0xFF).toByte()
+                }
+            }
+            // Os 3 bits finais de padding devem ser zero canônico
+            if (outIdx != 64 || (bitBuffer and 0x07) != 0) return null
+            return out
+        }
+
+        /**
+         * Converte assinatura ECDSA P-256 compacta IEEE P1363 (64 bytes = r[32] || s[32])
+         * para ASN.1 DER (`SEQUENCE { INTEGER r, INTEGER s }`) aceito por `SHA256withECDSA`.
+         */
+        internal fun ieeeP1363ToDer(raw64: ByteArray): ByteArray? {
+            if (raw64.size != 64) return null
+            fun encodePositiveInt(slice: ByteArray): ByteArray {
+                var firstNonZero = 0
+                while (firstNonZero < slice.size - 1 && slice[firstNonZero] == 0.toByte()) {
+                    firstNonZero++
+                }
+                val trimmed = slice.copyOfRange(firstNonZero, slice.size)
+                return if ((trimmed[0].toInt() and 0x80) != 0) {
+                    ByteArray(trimmed.size + 1).also {
+                        it[0] = 0
+                        System.arraycopy(trimmed, 0, it, 1, trimmed.size)
                     }
-                    append(('0'.code + giftDays).toChar())
                 } else {
-                    append(BASE32_ALPHABET[secureRandom.nextInt(BASE32_ALPHABET.length)])
-                }
-                while (length < 4) {
-                    append(BASE32_ALPHABET[secureRandom.nextInt(BASE32_ALPHABET.length)])
+                    trimmed
                 }
             }
-            val sig4 = computeSignature(type, data4)
-            return "$KEY_PREFIX-${type.code}-$data4-$sig4"
+            val r = encodePositiveInt(raw64.copyOfRange(0, 32))
+            val s = encodePositiveInt(raw64.copyOfRange(32, 64))
+            if (r.all { it == 0.toByte() } || s.all { it == 0.toByte() }) return null
+            val seqLen = 2 + r.size + 2 + s.size
+            val out = ByteArray(2 + seqLen)
+            var p = 0
+            out[p++] = 0x30
+            out[p++] = seqLen.toByte()
+            out[p++] = 0x02
+            out[p++] = r.size.toByte()
+            System.arraycopy(r, 0, out, p, r.size)
+            p += r.size
+            out[p++] = 0x02
+            out[p++] = s.size.toByte()
+            System.arraycopy(s, 0, out, p, s.size)
+            return out
         }
 
-        fun maskKey(normalizedKey: String): String {
-            val parts = normalizedKey.split("-")
-            return if (parts.size == 4) {
-                "${parts[0]}-${parts[1]}-••••-${parts[3]}"
-            } else {
-                "TESS-••••"
-            }
+        internal fun decodePublicKey(spkiB64: String): PublicKey? {
+            return runCatching {
+                val clean = spkiB64
+                    .replace("-----BEGIN PUBLIC KEY-----", "")
+                    .replace("-----END PUBLIC KEY-----", "")
+                    .replace("\\s+".toRegex(), "")
+                val keyBytes = Base64.getDecoder().decode(clean)
+                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(keyBytes))
+            }.getOrNull()
+        }
+
+        internal fun verifyEcdsaP1363(
+            publicKey: PublicKey,
+            messageBytes: ByteArray,
+            rawSignature64: ByteArray
+        ): Boolean {
+            val derSig = ieeeP1363ToDer(rawSignature64) ?: return false
+            return runCatching {
+                val verifier = Signature.getInstance("SHA256withECDSA")
+                verifier.initVerify(publicKey)
+                verifier.update(messageBytes)
+                verifier.verify(derSig)
+            }.getOrDefault(false)
         }
     }
 
@@ -275,22 +380,20 @@ class LicenseManager(
     )
 
     fun parseAndVerifyKey(rawKey: String): ParsedKey? {
+        val pubKey = resolvedPublicKey ?: return null
         val normalized = normalizeKeyInput(rawKey)
         val parts = normalized.split("-")
         if (parts.size != 4 || parts[0] != KEY_PREFIX) return null
 
         val keyType = LicenseKeyType.fromCode(parts[1]) ?: return null
         val data4 = parts[2]
-        val sig4 = parts[3]
-        if (data4.length != 4 || sig4.length != 4) return null
-        if (data4.any { it !in BASE32_ALPHABET } || sig4.any { it !in BASE32_ALPHABET }) return null
+        val sigB32 = parts[3]
+        if (data4.length != 4 || sigB32.length != ECDSA_SIG_BASE32_LEN) return null
+        if (data4.any { it !in BASE32_ALPHABET }) return null
 
-        val expectedSig = computeSignature(keyType, data4)
-        val sigMatches = MessageDigest.isEqual(
-            expectedSig.toByteArray(Charsets.US_ASCII),
-            sig4.toByteArray(Charsets.US_ASCII)
-        )
-        if (!sigMatches) return null
+        val rawSig64 = decodeBase32Sig64(sigB32) ?: return null
+        val signedMessage = "$KEY_PREFIX-${keyType.code}-$data4".toByteArray(Charsets.UTF_8)
+        if (!verifyEcdsaP1363(pubKey, signedMessage, rawSig64)) return null
 
         val durationDays = when (keyType) {
             LicenseKeyType.GIFT -> {
@@ -314,6 +417,68 @@ class LicenseManager(
         )
     }
 
+    /**
+     * Verifica criptograficamente o `licenseToken` (`{payloadB64Url}.{sigB64Url}`) emitido pelo
+     * Cloudflare Worker com assinatura ECDSA P-256 (`SHA256withECDSA`).
+     */
+    fun verifyOnlineToken(token: String?, expectedEmail: String? = null): VerifiedOnlineToken? {
+        if (token.isNullOrBlank()) return null
+        val pubKey = resolvedPublicKey ?: return null
+        val dotIdx = token.indexOf('.')
+        if (dotIdx <= 0 || dotIdx >= token.length - 1 || token.indexOf('.', dotIdx + 1) != -1) {
+            return null
+        }
+
+        val payloadB64 = token.substring(0, dotIdx)
+        val sigB64 = token.substring(dotIdx + 1)
+        val rawSig64 = runCatching { Base64.getUrlDecoder().decode(sigB64) }.getOrNull() ?: return null
+        if (!verifyEcdsaP1363(pubKey, payloadB64.toByteArray(Charsets.UTF_8), rawSig64)) {
+            return null
+        }
+
+        val payloadJson = runCatching {
+            String(Base64.getUrlDecoder().decode(payloadB64), Charsets.UTF_8)
+        }.getOrNull() ?: return null
+
+        return parseVerifiedPayloadJson(payloadJson, expectedEmail)
+    }
+
+    private fun parseVerifiedPayloadJson(jsonStr: String, expectedEmail: String?): VerifiedOnlineToken? {
+        val paymentId = extractJsonString(jsonStr, "paymentId") ?: return null
+        val email = extractJsonString(jsonStr, "email")?.trim()?.lowercase(Locale.US) ?: return null
+        val planId = extractJsonString(jsonStr, "planId") ?: return null
+        val activatedAt = extractJsonLong(jsonStr, "activatedAt") ?: return null
+        val expiresAtRaw = extractJsonLong(jsonStr, "expiresAt")
+        val expiresAt = expiresAtRaw?.takeIf { it > 0L }
+
+        if (!expectedEmail.isNullOrBlank() && !email.equals(expectedEmail.trim(), ignoreCase = true)) {
+            return null
+        }
+
+        val now = timeProvider.currentTimeMillis()
+        if (expiresAt != null && expiresAt <= now) {
+            return null
+        }
+
+        return VerifiedOnlineToken(
+            paymentId = paymentId,
+            email = email,
+            planId = planId,
+            activatedAtMs = activatedAt,
+            expiresAtMs = expiresAt
+        )
+    }
+
+    private fun extractJsonString(json: String, field: String): String? {
+        val regex = Regex("\"${Regex.escape(field)}\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        return regex.find(json)?.groupValues?.getOrNull(1)?.replace("\\\"", "\"")?.replace("\\\\", "\\")
+    }
+
+    private fun extractJsonLong(json: String, field: String): Long? {
+        val regex = Regex("\"${Regex.escape(field)}\"\\s*:\\s*(-?\\d+)")
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+
     fun hasExistingVault(): Boolean = storage.readSnapshot() != null
 
     fun getLicenseStatus(): LicenseStatus {
@@ -321,7 +486,6 @@ class LicenseManager(
         val nowElapsed = timeProvider.elapsedRealtimeMillis()
 
         if (!storage.isSealValid()) {
-            // Adulteração detectada fora do app no cofre XML: revoga acesso imediatamente até revalidação legítima
             val existingHashes = storage.readSnapshot()?.usedKeyHashes ?: emptySet()
             storage.writeSnapshot(
                 VaultSnapshot(
@@ -412,7 +576,8 @@ class LicenseManager(
                         LicenseKeyType.ANUL -> LicenseTier.PRO_ANNUAL
                         else -> LicenseTier.PRO_GIFT
                     }
-                    val expiry = snapshot.expiresAtMs ?: ((snapshot.activatedAtMs ?: nowWall) + (activeParsed.durationDays ?: 7) * DAY_MS)
+                    val expiry = snapshot.expiresAtMs
+                        ?: ((snapshot.activatedAtMs ?: nowWall) + (activeParsed.durationDays ?: 7) * DAY_MS)
                     val remaining = if (clockTampered) 0L else (expiry - nowWall).coerceAtLeast(0L)
                     if (!clockTampered && remaining > 0L) {
                         val days = (remaining / DAY_MS).toInt()
@@ -493,7 +658,7 @@ class LicenseManager(
     fun activateKey(rawKey: String): LicenseActivationResult {
         val parsed = parseAndVerifyKey(rawKey)
             ?: return LicenseActivationResult.InvalidKey(
-                "Código inválido. Verifique os caracteres e use o formato TESS-XXXX-XXXX-XXXX."
+                "Código inválido ou assinatura digital ECDSA não reconhecida."
             )
 
         val nowWall = timeProvider.currentTimeMillis()
@@ -503,7 +668,6 @@ class LicenseManager(
         val current = if (sealValid) storage.readSnapshot() else null
         val keyHash = sha256Hex(parsed.normalizedKey)
 
-        // Impede reutilização de chave temporária já consumida neste aparelho
         val existingHashes = current?.usedKeyHashes ?: emptySet()
         val isLifetimeOrMaster = parsed.type == LicenseKeyType.LIFE || parsed.type == LicenseKeyType.MSTR
         val isSameStillActiveKey = current?.activeKey == parsed.normalizedKey &&
@@ -547,7 +711,7 @@ class LicenseManager(
 
         val newStatus = getLicenseStatus()
         val successMsg = when (parsed.type) {
-            LicenseKeyType.MSTR -> "Licença Master ativada! IA e Gerador desbloqueados."
+            LicenseKeyType.MSTR -> "Licença Master ativada! Recursos avançados desbloqueados."
             LicenseKeyType.LIFE -> "Tessera Pro Vitalício ativado com sucesso!"
             LicenseKeyType.GIFT -> "Cortesia de ${parsed.durationDays} dias ativada!"
             else -> "${parsed.type.displayLabel} ativado com sucesso!"

@@ -109,13 +109,23 @@ def main():
     except Exception:
         pass
 
+    import hashlib
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    apks = [
-        ("tessera-launcher-release.apk", os.path.join(project_root, "apk", "tessera-launcher-release.apk")),
-        ("tessera-launcher-debug.apk", os.path.join(project_root, "apk", "tessera-launcher-debug.apk"))
+    release_apk_path = os.path.join(project_root, "apk", "tessera-launcher-release.apk")
+    sha256_path = os.path.join(project_root, "apk", "tessera-launcher-release.apk.sha256")
+
+    if os.path.exists(release_apk_path):
+        with open(release_apk_path, "rb") as rf:
+            digest = hashlib.sha256(rf.read()).hexdigest()
+        with open(sha256_path, "w", encoding="utf-8") as sf:
+            sf.write(f"{digest}  tessera-launcher-release.apk\n")
+
+    assets_to_upload = [
+        ("tessera-launcher-release.apk", release_apk_path, "application/vnd.android.package-archive"),
+        ("tessera-launcher-release.apk.sha256", sha256_path, "text/plain; charset=utf-8"),
     ]
 
-    for filename, filepath in apks:
+    for filename, filepath, content_type in assets_to_upload:
         if not os.path.exists(filepath):
             print(f"Aviso: {filepath} não existe, pulando upload.")
             continue
@@ -134,8 +144,8 @@ def main():
             except Exception as e:
                 print(f"Aviso ao deletar asset anterior: {e}")
 
-        size_mb = os.path.getsize(filepath) / (1024 * 1024)
-        print(f"Enviando {filename} ({size_mb:.2f} MB)...")
+        size_kb = os.path.getsize(filepath) / 1024.0
+        print(f"Enviando {filename} ({size_kb:.1f} KB)...")
         with open(filepath, "rb") as f:
             data = f.read()
 
@@ -145,7 +155,7 @@ def main():
             data=data,
             headers={
                 **headers,
-                "Content-Type": "application/vnd.android.package-archive"
+                "Content-Type": content_type
             }
         )
 

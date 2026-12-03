@@ -20,6 +20,7 @@ import com.tessera.launcher.data.model.PlanOption
 import com.tessera.launcher.data.license.LicenseStatus
 import com.tessera.launcher.data.license.LicenseTier
 import com.tessera.launcher.data.helper.SmartGlanceBriefing
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.tessera.launcher.data.helper.AppUpdateInfo
 import com.tessera.launcher.data.helper.OmniResult
@@ -27,6 +28,7 @@ import com.tessera.launcher.data.helper.ScreenTimeInfo
 import com.tessera.launcher.data.model.AppNotificationItem
 import com.tessera.launcher.ui.theme.getAccentColor
 
+@Immutable
 sealed interface AppsListState {
     data object Loading : AppsListState
     data class Success(val apps: List<AppInfo>) : AppsListState
@@ -34,6 +36,7 @@ sealed interface AppsListState {
     data class Error(val message: String) : AppsListState
 }
 
+@Immutable
 sealed interface FeedState {
     data object Loading : FeedState
     data class Success(val posts: List<FeedPost>) : FeedState
@@ -69,12 +72,14 @@ enum class SettingsSubScreen {
     TRANSPARENCY
 }
 
+@Immutable
 data class AppFolder(
     val id: Long,
     val name: String,
     val packageNames: List<String> = emptyList()
 )
 
+@Immutable
 data class CommandItem(
     val id: String,
     val title: String,
@@ -111,6 +116,7 @@ val DEFAULT_COMMANDS_LIST = listOf(
     CommandItem("obsidian", "Obsidian", "@ob", "obsidian")
 )
 
+@Immutable
 data class LauncherUiState(
     val appsState: AppsListState = AppsListState.Loading,
     val searchQuery: String = "",
@@ -270,7 +276,7 @@ data class LauncherUiState(
     val activeWidgetConfigModal: WidgetConfigType? = null,
 
     // Tela Lateral (-1): Widgets, Feed Social ou Desativado
-    val leftScreenMode: String = "disabled", // "disabled", "widgets", "feed", "both"
+    val leftScreenMode: String = "widgets", // "disabled", "widgets", "feed", "both"
     val lateralPanelTab: Int = 0, // 0 = Central de Widgets, 1 = Feed Social
     val isFeedEnabled: Boolean = true,
     val isFeedOpen: Boolean = false,
@@ -309,7 +315,7 @@ data class LauncherUiState(
     val aiSearchError: String? = null,
 
     // Fase 1: Relógio da Home, Accent Color e Biometria
-    val homeClockStyle: String = "NONE",
+    val homeClockStyle: String = "MINIMAL",
     val accentColorName: String = "MONOCHROME",
     val isBiometricUnlockEnabled: Boolean = true,
 
@@ -351,7 +357,9 @@ data class LauncherUiState(
     val autoValidationFeedback: String? = null,
     val isAutoNightNow: Boolean = false,
     val isSafeModeRecoveryOpen: Boolean = false,
-    val lastCrashSummary: String? = null
+    val lastCrashSummary: String? = null,
+    val isFirstGestureHintDismissed: Boolean = false,
+    val matchingSettings: List<com.tessera.launcher.ui.components.SettingIndexItem> = emptyList()
 ) {
     val effectiveThemeMode: String
         get() = if (themeMode.equals("AUTO", ignoreCase = true)) {

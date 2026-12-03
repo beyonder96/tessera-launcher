@@ -2,31 +2,46 @@ package com.tessera.launcher.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.tessera.launcher.ui.theme.tokens.LateralSpatialMath
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * CompositionLocal que expõe uma lambda estável `() -> Float` com o progresso contínuo (0f..1f)
@@ -35,70 +50,198 @@ import kotlinx.coroutines.delay
  */
 val LocalLateralPanelProgress = compositionLocalOf<() -> Float> { { 1f } }
 
+private val PressSpringSpec = spring<Float>(dampingRatio = 0.62f, stiffness = 480f)
+private val SheenTweenSpec = tween<Float>(durationMillis = 120)
+
 /**
- * Modificador universal de física tátil elástica com micro-reflexo luminoso e háptica.
- * Aplicado em botões, cartões, ícones e itens do Feed para garantir que cada toque tenha feedback premium.
+ * Modificador universal de física tátil elástica com micro-reflexo luminoso e háptica,
+ * implementado via `Modifier.Node` zero-alocação em GPU (`placeWithLayer` + `Brush` em cache).
  */
-@OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tesseraPressable(
     pressedScale: Float = 0.95f,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     showPressSheen: Boolean = true
-): Modifier = composed {
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+): Modifier = this then TesseraPressableElement(
+    pressedScale = pressedScale,
+    onClick = onClick,
+    onLongClick = onLongClick,
+    enabled = enabled,
+    showPressSheen = showPressSheen
+)
 
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 480f),
-        label = "tesseraPressScale"
+private data class TesseraPressableElement(
+    val pressedScale: Float,
+    val onClick: (() -> Unit)?,
+    val onLongClick: (() -> Unit)?,
+    val enabled: Boolean,
+    val showPressSheen: Boolean
+) : ModifierNodeElement<TesseraPressableNode>() {
+
+    override fun create(): TesseraPressableNode = TesseraPressableNode(
+        pressedScale = pressedScale,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        enabled = enabled,
+        showPressSheen = showPressSheen
     )
 
-    val sheenAlpha by animateFloatAsState(
-        targetValue = if (isPressed && enabled && showPressSheen) 0.12f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "tesseraPressSheen"
-    )
+    override fun update(node: TesseraPressableNode) {
+        node.updateParams(
+            pressedScale = pressedScale,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            enabled = enabled,
+            showPressSheen = showPressSheen
+        )
+    }
 
-    val baseModifier = this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tesseraPressable"
+        properties["pressedScale"] = pressedScale
+        properties["enabled"] = enabled
+        properties["showPressSheen"] = showPressSheen
+    }
+}
+
+private class TesseraPressableNode(
+    var pressedScale: Float,
+    var onClick: (() -> Unit)?,
+    var onLongClick: (() -> Unit)?,
+    var enabled: Boolean,
+    var showPressSheen: Boolean
+) : DelegatingNode(),
+    LayoutModifierNode,
+    DrawModifierNode,
+    SemanticsModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private val scaleAnim = Animatable(1f)
+    private val sheenAnim = Animatable(0f)
+
+    private var cachedSize: Size = Size.Unspecified
+    private var cachedSheenBrush: Brush? = null
+
+    private val pointerNode = delegate(
+        SuspendingPointerInputModifierNode {
+            detectTapGestures(
+                onPress = {
+                    if (!enabled || (onClick == null && onLongClick == null)) return@detectTapGestures
+                    animatePressState(pressed = true)
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        animatePressState(pressed = false)
+                    }
+                },
+                onTap = {
+                    if (enabled) {
+                        onClick?.let { action ->
+                            currentValueOf(LocalHapticFeedback)
+                                .performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            action.invoke()
+                        }
+                    }
+                },
+                onLongPress = {
+                    if (enabled) {
+                        onLongClick?.let { longAction ->
+                            currentValueOf(LocalHapticFeedback)
+                                .performHapticFeedback(HapticFeedbackType.LongPress)
+                            longAction.invoke()
+                        }
+                    }
+                }
+            )
         }
-        .drawWithContent {
-            drawContent()
-            if (sheenAlpha > 0f) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.width.coerceAtLeast(size.height)
-                    )
-                )
+    )
+
+    private fun animatePressState(pressed: Boolean) {
+        coroutineScope.launch {
+            val targetScale = if (pressed && enabled) pressedScale else 1f
+            scaleAnim.animateTo(targetScale, PressSpringSpec)
+        }
+        coroutineScope.launch {
+            val targetSheen = if (pressed && enabled && showPressSheen) 0.12f else 0f
+            sheenAnim.animateTo(targetSheen, SheenTweenSpec)
+        }
+    }
+
+    fun updateParams(
+        pressedScale: Float,
+        onClick: (() -> Unit)?,
+        onLongClick: (() -> Unit)?,
+        enabled: Boolean,
+        showPressSheen: Boolean
+    ) {
+        this.pressedScale = pressedScale
+        this.onClick = onClick
+        this.onLongClick = onLongClick
+        this.enabled = enabled
+        this.showPressSheen = showPressSheen
+        if (!enabled && isAttached) {
+            animatePressState(pressed = false)
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val s = scaleAnim.value
+                scaleX = s
+                scaleY = s
             }
         }
+    }
 
-    if (onClick != null || onLongClick != null) {
-        baseModifier.combinedClickable(
-            interactionSource = interactionSource,
-            indication = null,
-            enabled = enabled,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick?.invoke()
-            },
-            onLongClick = if (onLongClick != null) {
-                {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick.invoke()
-                }
-            } else null
-        )
-    } else {
-        baseModifier
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val alpha = sheenAnim.value
+        if (alpha > 0.002f && size.width > 0f && size.height > 0f) {
+            if (cachedSheenBrush == null || cachedSize != size) {
+                cachedSize = size
+                cachedSheenBrush = Brush.radialGradient(
+                    colors = listOf(Color.White, Color.Transparent),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = size.width.coerceAtLeast(size.height)
+                )
+            }
+            cachedSheenBrush?.let { brush ->
+                drawRect(brush = brush, alpha = alpha)
+            }
+        }
+    }
+
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        if (onClick != null || onLongClick != null) {
+            role = Role.Button
+            if (!enabled) disabled()
+            onClick?.let { action ->
+                onClick(action = {
+                    if (enabled) {
+                        action()
+                        true
+                    } else {
+                        false
+                    }
+                })
+            }
+            onLongClick?.let { longAction ->
+                onLongClick(action = {
+                    if (enabled) {
+                        longAction()
+                        true
+                    } else {
+                        false
+                    }
+                })
+            }
+        }
     }
 }
 

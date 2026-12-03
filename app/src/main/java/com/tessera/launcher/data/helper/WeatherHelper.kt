@@ -173,6 +173,8 @@ class WeatherHelper(
                             }
                         )
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Falha ao requisitar localizacao em $provider: ${e.message}")
                     null
@@ -192,6 +194,8 @@ class WeatherHelper(
                 val addresses = geocoder.getFromLocation(latitude, longitude, 1)
                 val address = addresses?.firstOrNull()
                 address?.locality ?: address?.subAdminArea ?: address?.adminArea
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Geocoder nativo falhou: ${e.message}")
                 null
@@ -216,6 +220,8 @@ class WeatherHelper(
                     val region = json.optString("principalSubdivision").takeIf { it.isNotBlank() }
                     locality ?: city ?: region
                 } else null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             } finally {
@@ -270,6 +276,8 @@ class WeatherHelper(
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 JSONObject(text)
             } else null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Falha em $urlString: ${e.message}")
             null
@@ -296,17 +304,6 @@ class WeatherHelper(
             val lat = res2.optDouble("latitude", Double.NaN)
             val lon = res2.optDouble("longitude", Double.NaN)
             val city = res2.optString("cityName").ifBlank { res2.optString("regionName") }
-            if (!lat.isNaN() && !lon.isNaN()) {
-                return@withContext TargetLocation(lat, lon, city.ifBlank { "Local Atual" })
-            }
-        }
-
-        // 3. ip-api.com
-        val res3 = fetchJsonWithTimeout("http://ip-api.com/json", timeoutMs = 3500)
-        if (res3 != null) {
-            val lat = res3.optDouble("lat", Double.NaN)
-            val lon = res3.optDouble("lon", Double.NaN)
-            val city = res3.optString("city")
             if (!lat.isNaN() && !lon.isNaN()) {
                 return@withContext TargetLocation(lat, lon, city.ifBlank { "Local Atual" })
             }

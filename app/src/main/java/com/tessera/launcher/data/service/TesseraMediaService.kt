@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+@androidx.compose.runtime.Immutable
 data class MediaPlaybackInfo(
     val title: String = "Spotify",
     val artist: String = "Toque para abrir e reproduzir",
@@ -68,6 +69,7 @@ class TesseraMediaService : NotificationListenerService() {
             "com.microsoft.emmx"
         )
 
+        @Volatile
         private var serviceInstance: TesseraMediaService? = null
 
         private val _mediaState = MutableStateFlow(MediaPlaybackInfo())
@@ -80,6 +82,7 @@ class TesseraMediaService : NotificationListenerService() {
         private val _notificationCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
         val notificationCounts: StateFlow<Map<String, Int>> = _notificationCounts.asStateFlow()
 
+        @Volatile
         private var activeController: MediaController? = null
 
         fun isNotificationAccessGranted(context: Context): Boolean {
@@ -213,8 +216,13 @@ class TesseraMediaService : NotificationListenerService() {
         serviceInstance = this
     }
 
+    private var cachedTrackSignature: String? = null
+    private var cachedTrackArtwork: Bitmap? = null
+
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { activeController?.unregisterCallback(controllerCallback) }
+        activeController = null
         if (serviceInstance == this) {
             serviceInstance = null
         }
@@ -247,11 +255,11 @@ class TesseraMediaService : NotificationListenerService() {
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            updateFromActiveController()
+            updateFromActiveController(forceRefreshArtwork = false)
         }
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            updateFromActiveController()
+            updateFromActiveController(forceRefreshArtwork = true)
         }
 
         override fun onSessionDestroyed() {
@@ -329,12 +337,14 @@ class TesseraMediaService : NotificationListenerService() {
 
         activeController = selected
         selected?.registerCallback(controllerCallback, handler)
-        updateFromActiveController()
+        updateFromActiveController(forceRefreshArtwork = true)
     }
 
-    private fun updateFromActiveController() {
+    private fun updateFromActiveController(forceRefreshArtwork: Boolean = true) {
         val controller = activeController
         if (controller == null) {
+            cachedTrackSignature = null
+            cachedTrackArtwork = null
             _mediaState.value = MediaPlaybackInfo(
                 title = "Spotify",
                 artist = "Toque para abrir e reproduzir",
@@ -382,24 +392,36 @@ class TesseraMediaService : NotificationListenerService() {
             }.getOrDefault("Player")
         }
 
-        val artwork: Bitmap? = runCatching {
-            val raw = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: metadata?.description?.iconBitmap
-                ?: metadata?.description?.iconUri?.let { uri ->
-                    runCatching {
-                        contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)
-                        }
-                    }.getOrNull()
-                }
+        val trackSignature = "${controller.packageName}|$title|$artist|$album"
+        val canReuseCachedArtwork = !forceRefreshArtwork &&
+            trackSignature == cachedTrackSignature &&
+            cachedTrackArtwork?.isRecycled == false
 
-            raw?.takeIf { !it.isRecycled }?.let { bmp ->
-                runCatching {
-                    bmp.copy(Bitmap.Config.ARGB_8888, false)
-                }.getOrNull() ?: bmp.takeIf { !it.isRecycled }
-            }
-        }.getOrNull()
+        val artwork: Bitmap? = if (canReuseCachedArtwork) {
+            cachedTrackArtwork
+        } else {
+            runCatching {
+                val raw = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                    ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    ?: metadata?.description?.iconBitmap
+                    ?: metadata?.description?.iconUri?.let { uri ->
+                        runCatching {
+                            contentResolver.openInputStream(uri)?.use { stream ->
+                                BitmapFactory.decodeStream(stream)
+                            }
+                        }.getOrNull()
+                    }
+
+                raw?.takeIf { !it.isRecycled }?.let { bmp ->
+                    runCatching {
+                        bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    }.getOrNull() ?: bmp.takeIf { !it.isRecycled }
+                }
+            }.getOrNull().also { decoded ->
+                cachedTrackSignature = trackSignature
+                cachedTrackArtwork = decoded ?: cachedTrackArtwork?.takeIf { !it.isRecycled && trackSignature == cachedTrackSignature }
+            } ?: cachedTrackArtwork?.takeIf { !it.isRecycled && trackSignature == cachedTrackSignature }
+        }
 
         _mediaState.value = MediaPlaybackInfo(
             title = title,

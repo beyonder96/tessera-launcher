@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityEvent
 class TesseraAccessibilityService : AccessibilityService() {
 
     companion object {
+        @Volatile
         var instance: TesseraAccessibilityService? = null
             private set
 

@@ -254,16 +254,26 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        if (savedInstanceState != null) {
+            pendingAppWidgetId = savedInstanceState.getInt(
+                "pending_appwidget_id",
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
+            pendingAppWidgetPackage = savedInstanceState.getString("pending_appwidget_pkg")
+        }
+
         val factory = MainViewModelFactory(this)
         viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
         handlePaymentIntent(intent)
 
         setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val windowSlice by androidx.compose.runtime.remember(viewModel) {
+                viewModel.windowConfigFlow
+            }.collectAsStateWithLifecycle(initialValue = viewModel.currentWindowConfigSlice())
 
-            LaunchedEffect(uiState.isShowStatusBarEnabled) {
+            LaunchedEffect(windowSlice.isShowStatusBarEnabled) {
                 val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-                if (uiState.isShowStatusBarEnabled) {
+                if (windowSlice.isShowStatusBarEnabled) {
                     insetsController.show(WindowInsetsCompat.Type.statusBars())
                 } else {
                     insetsController.hide(WindowInsetsCompat.Type.statusBars())
@@ -272,70 +282,33 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(
-                uiState.isDrawerOpen,
-                uiState.isSearchExpanded,
-                uiState.searchQuery,
-                uiState.isDrawerGlassEnabled,
-                uiState.drawerGlassOpacity,
-                uiState.isSettingsOpen,
-                uiState.isFeedOpen,
-                uiState.homeWallpaperBlur
-            ) {
+            var lastAppliedBlur by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+            LaunchedEffect(windowSlice.targetWindowBlur) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val isAppListOrSearchOpen = uiState.isDrawerOpen || uiState.isSearchExpanded || uiState.searchQuery.isNotEmpty()
-                    val isOtherScreenOpen = uiState.isSettingsOpen || uiState.isFeedOpen
+                    val targetBlur = windowSlice.targetWindowBlur
+                    if (targetBlur != lastAppliedBlur) {
+                        lastAppliedBlur = targetBlur
+                        try {
+                            window.setBackgroundBlurRadius(targetBlur)
+                        } catch (_: Throwable) {}
 
-                    val targetBlur = when {
-                        isAppListOrSearchOpen -> {
-                            // Borrão profundo ao abrir a lista de apps / busca para máximo contraste
-                            val baseBlur = if (uiState.homeWallpaperBlur > 0) {
-                                ((uiState.homeWallpaperBlur / 100f) * 80f + 30f).toInt()
+                        try {
+                            if (targetBlur > 0) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                             } else {
-                                60
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                             }
-                            val extraBlur = if (uiState.isDrawerGlassEnabled && uiState.drawerGlassOpacity > 0) {
-                                ((uiState.drawerGlassOpacity / 100f) * 70f).toInt()
-                            } else {
-                                35
-                            }
-                            (baseBlur + extraBlur).coerceIn(40, 160)
-                        }
-                        isOtherScreenOpen -> {
-                            85
-                        }
-                        else -> {
-                            // Tela inicial (Home em repouso): aplica o borrão no papel de parede configurado pelo usuário
-                            if (uiState.homeWallpaperBlur <= 0) {
-                                0
-                            } else {
-                                ((uiState.homeWallpaperBlur / 100f) * 110f + 10f).toInt().coerceIn(10, 120)
-                            }
-                        }
+                            val params = window.attributes
+                            params.blurBehindRadius = targetBlur
+                            window.attributes = params
+                        } catch (_: Throwable) {}
                     }
-
-                    // Blurring nativo do fundo da janela e do papel de parede (Android 12+)
-                    try {
-                        window.setBackgroundBlurRadius(targetBlur)
-                    } catch (_: Throwable) {}
-
-                    // Blurring entre superfícies
-                    try {
-                        if (targetBlur > 0) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        }
-                        val params = window.attributes
-                        params.blurBehindRadius = targetBlur
-                        window.attributes = params
-                    } catch (_: Throwable) {}
                 }
             }
 
             TesseraTheme(
-                themeMode = uiState.effectiveThemeMode,
-                accentColor = uiState.activeAccentColor
+                themeMode = windowSlice.effectiveThemeMode,
+                accentColor = windowSlice.activeAccentColor
             ) {
                 HomeScreen(
                     viewModel = viewModel,
@@ -363,8 +336,8 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    appWidgetHost = appWidgetHost,
-                    appWidgetManager = appWidgetManager,
+                    appWidgetHost = if (windowSlice.isSafeModeRecoveryOpen) null else appWidgetHost,
+                    appWidgetManager = if (windowSlice.isSafeModeRecoveryOpen) null else appWidgetManager,
                     onAddAppWidget = { pickAndAddAppWidget() },
                     onPickAndLinkWidget = { pickAndLinkWidgetForApp(it) },
                     onSelectAppWidget = { providerInfo, targetPackage ->
@@ -379,9 +352,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("pending_appwidget_id", pendingAppWidgetId)
+        outState.putString("pending_appwidget_pkg", pendingAppWidgetPackage)
+    }
+
     override fun onStart() {
         super.onStart()
-        if (::appWidgetHost.isInitialized) {
+        val safeModeGuard = com.tessera.launcher.data.helper.TesseraCrashHandler.isSafeModePending(this)
+        if (::appWidgetHost.isInitialized && !safeModeGuard) {
             appWidgetHost.startListening()
         }
     }
@@ -391,20 +371,15 @@ class MainActivity : ComponentActivity() {
         if (::appWidgetHost.isInitialized) {
             appWidgetHost.stopListening()
         }
+        if (::viewModel.isInitialized) {
+            viewModel.onLauncherStopped()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (::viewModel.isInitialized) {
-            viewModel.refreshAutoTheme()
-            viewModel.refreshLicenseStatus()
-            viewModel.refreshCalendarAndPermissions()
-            viewModel.refreshWeather()
-            viewModel.refreshPredictedApps()
-            viewModel.refreshScreenTime()
-            if (viewModel.uiState.value.customWallpaperPath == null && viewModel.uiState.value.isSystemWallpaperEnabled) {
-                viewModel.loadWallpaper()
-            }
+            viewModel.onLauncherResumed(this)
         }
         com.tessera.launcher.data.bridge.TesseraCoreBridgeClient.refreshSnapshot()
     }

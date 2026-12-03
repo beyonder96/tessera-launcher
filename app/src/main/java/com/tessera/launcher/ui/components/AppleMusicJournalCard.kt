@@ -519,13 +519,13 @@ fun AppleMusicJournalCard(
                 // Anterior
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .tesseraPressable(pressedScale = 0.88f, onClick = onSkipPrevious),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Anterior",
+                        contentDescription = "Faixa anterior",
                         tint = textPrimary,
                         modifier = Modifier.size(26.dp)
                     )
@@ -556,13 +556,13 @@ fun AppleMusicJournalCard(
                 // Próxima
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .tesseraPressable(pressedScale = 0.88f, onClick = onSkipNext),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Próxima",
+                        contentDescription = "Próxima faixa",
                         tint = textPrimary,
                         modifier = Modifier.size(26.dp)
                     )
