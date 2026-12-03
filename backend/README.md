@@ -35,13 +35,24 @@ npx wrangler d1 execute tessera-licenses-db --remote --file=./schema.sql
 npx wrangler secret put MP_ACCESS_TOKEN
 # Cole seu Access Token de Produção do Mercado Pago
 
-npx wrangler secret put LICENSE_SECRET
-# Digite uma senha forte aleatória para assinar os tokens de licença
+npx wrangler secret put LICENSE_PRIVATE_KEY_PKCS8_PEM
+# Cole a chave privada ECDSA P-256 (PKCS#8 PEM) correspondente à PUBLIC_KEY_SPKI_B64 do LicenseManager.kt
 
-# Opcional/Recomendado após configurar Webhooks no painel do Mercado Pago:
 npx wrangler secret put MP_WEBHOOK_SECRET
-# Cole a "Assinatura secreta" gerada em Configuração de webhooks para validar x-signature
+# Cole a "Assinatura secreta" gerada em Configuração de webhooks no Mercado Pago (obrigatória para /api/webhook)
+
+# Opcionais / recomendados:
+npx wrangler secret put RESEND_API_KEY
+# Chave da API Resend para envio do código OTP de 6 dígitos na restauração por e-mail
+
+npx wrangler secret put PUBLIC_WORKER_ORIGIN
+# Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
+
+npx wrangler secret put GOOGLE_WEB_CLIENT_ID
+# Web Client ID do Google OAuth para validação do login com Google
 ```
+
+> **Deploy automático via GitHub Actions:** o workflow `.github/workflows/deploy-backend.yml` sincroniza automaticamente esses secrets sempre que cadastrados em **GitHub → Settings → Secrets and variables → Actions** com os nomes `MP_ACCESS_TOKEN`, `LICENSE_PRIVATE_KEY_PKCS8_PEM`, `MP_WEBHOOK_SECRET`, `RESEND_API_KEY`, `PUBLIC_WORKER_ORIGIN` e `TESSERA_GOOGLE_WEB_CLIENT_ID` (além de `CLOUDFLARE_API_TOKEN` e opcionalmente `CLOUDFLARE_ACCOUNT_ID`).
 
 ### 4. Fazer Deploy
 ```powershell
