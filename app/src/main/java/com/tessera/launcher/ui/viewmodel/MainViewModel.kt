@@ -2012,8 +2012,6 @@ class MainViewModel(
         setCustomAppIcon(packageName, null)
     }
 
-    fun getInstalledIconPacks(): List<IconPackInfo> = appRepository.iconPackHelper.getInstalledIconPacks()
-
     // Atalhos de Aplicativos (com suporte a Work Profile)
     fun getAppShortcuts(packageName: String, userSerialNumber: Long = 0L) =
         appRepository.getAppShortcuts(packageName, userSerialNumber)
