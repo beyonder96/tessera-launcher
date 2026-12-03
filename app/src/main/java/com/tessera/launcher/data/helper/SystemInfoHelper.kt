@@ -7,12 +7,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,7 +147,5 @@ class SystemInfoHelper(private val context: Context) {
     }.distinctUntilChanged { old, new ->
         old.usedPercentage == new.usedPercentage &&
             kotlin.math.abs(old.usedGb - new.usedGb) < 0.05f
-    }.let { flow ->
-        kotlinx.coroutines.flow.flowOn(flow, kotlinx.coroutines.Dispatchers.IO)
-    }
+    }.flowOn(Dispatchers.IO)
 }
