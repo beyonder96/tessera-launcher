@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Email
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -1617,6 +1619,116 @@ private fun StandardLicenseStorefront(
                 isLightMode = isLight,
                 onClick = { viewModel.openCheckoutModal("pro_monthly") }
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Entrar com o Google / Restauração em 1 toque
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = cardBg,
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.googleAccountEmail != null) Color(0xFF10B981).copy(alpha = 0.45f) else cardBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    if (uiState.googleAccountEmail != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF10B981),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = uiState.googleAccountName ?: "Conta Google conectada",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textPrimary
+                                    )
+                                    Text(
+                                        text = uiState.googleAccountEmail,
+                                        fontSize = 11.5.sp,
+                                        color = textSecondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Sair",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { viewModel.signOutGoogleAccount() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !uiState.isGoogleAuthLoading) {
+                                    viewModel.signInWithGoogle(context)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Continuar com o Google",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Vincule sua conta ou restaure sua licença Pro em 1 toque",
+                                    fontSize = 11.5.sp,
+                                    color = textSecondary
+                                )
+                            }
+                            if (uiState.isGoogleAuthLoading) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountCircle,
+                                    contentDescription = null,
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    uiState.googleAuthFeedback?.let { feedback ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = feedback,
+                            fontSize = 11.sp,
+                            color = if (uiState.googleAccountEmail != null) Color(0xFF10B981) else textSecondary
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 

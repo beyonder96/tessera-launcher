@@ -80,6 +80,7 @@ jobs:
           TESSERA_STORE_PASSWORD: ${{ secrets.TESSERA_STORE_PASSWORD }}
           TESSERA_KEY_ALIAS: ${{ secrets.TESSERA_KEY_ALIAS }}
           TESSERA_KEY_PASSWORD: ${{ secrets.TESSERA_KEY_PASSWORD }}
+          TESSERA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TESSERA_GOOGLE_WEB_CLIENT_ID }}
         run: ./gradlew assembleRelease testDebugUnitTest --stacktrace
 
       - name: Prepare Release APK & SHA-256 Checksum

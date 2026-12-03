@@ -266,8 +266,8 @@ fun EditorialClockWidget(
             .padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        when (clockStyle) {
-            "CUPERTINO_MINIMAL", "CLEAN_MINIMAL" -> {
+        when (clockStyle.uppercase(Locale.ROOT)) {
+            "CUPERTINO_MINIMAL", "CLEAN_MINIMAL", "MINIMAL" -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -444,6 +444,34 @@ fun EditorialClockWidget(
                             color = secondaryTextColor
                         )
                     }
+                }
+            }
+
+            else -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = formattedTime.ifBlank { "12:00" },
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontSize = 46.sp,
+                            fontWeight = FontWeight.Light,
+                            letterSpacing = (-1.2).sp,
+                            lineHeight = 48.sp
+                        ),
+                        color = primaryTextColor
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = dateFormatted.uppercase(Locale.getDefault()),
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.2.sp
+                        ),
+                        color = secondaryTextColor
+                    )
                 }
             }
         }

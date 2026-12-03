@@ -36,8 +36,12 @@ import com.tessera.launcher.data.repository.FeedRepository
 import com.tessera.launcher.data.repository.FeedResult
 import com.tessera.launcher.data.service.TesseraMediaService
 import com.tessera.launcher.data.service.TesseraAccessibilityService
+import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
+import com.tessera.launcher.data.helper.GoogleAuthHelper
+import com.tessera.launcher.data.helper.GoogleSignInOutcome
 import com.tessera.launcher.data.helper.IconPackInfo
 import com.tessera.launcher.data.helper.PaymentServiceClient
+import com.tessera.launcher.ui.viewmodel.delegates.GestureFallbackResolver
 import com.tessera.launcher.ui.components.MathEvaluator
 import com.tessera.launcher.ui.components.NoteTask
 import com.tessera.launcher.ui.state.AppFolder
@@ -380,7 +384,10 @@ class MainViewModel(
             isAutoNightNow = initialAutoNightNow,
             isSafeModeRecoveryOpen = initialSafeModePending,
             lastCrashSummary = initialCrashSummary,
-            isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed()
+            isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed(),
+            hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(appContext),
+            googleAccountEmail = preferences.getGoogleAccountEmail(),
+            googleAccountName = preferences.getGoogleAccountName()
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -441,6 +448,7 @@ class MainViewModel(
         refreshCalendarAndPermissions()
         refreshWeather(force = false)
         refreshScreenTime()
+        refreshRamOnce()
         if (!initialSafeModeState.blockCustomAssetsAndWidgets) {
             loadWallpaper()
         }
@@ -458,9 +466,15 @@ class MainViewModel(
         refreshWeather(force = false)
         refreshPredictedApps()
         refreshScreenTime()
-        if (!_uiState.value.isSafeModeRecoveryOpen &&
-            _uiState.value.customWallpaperPath == null &&
-            _uiState.value.isSystemWallpaperEnabled
+        refreshRamOnce()
+        val state = _uiState.value
+        if (state.isFeedOpen && (state.leftScreenMode == "widgets" || state.leftScreenMode == "both")) {
+            startRamObservation()
+        }
+        _uiState.update { it.copy(hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(context)) }
+        if (!state.isSafeModeRecoveryOpen &&
+            state.customWallpaperPath == null &&
+            state.isSystemWallpaperEnabled
         ) {
             loadWallpaper()
         }
@@ -508,6 +522,12 @@ class MainViewModel(
 
     private fun startRamObservation() {
         telemetryDelegate.startRamObservation(viewModelScope) { ram ->
+            _uiState.update { it.copy(ramInfo = ram) }
+        }
+    }
+
+    fun refreshRamOnce() {
+        telemetryDelegate.refreshRamOnce(viewModelScope) { ram ->
             _uiState.update { it.copy(ramInfo = ram) }
         }
     }
@@ -1140,7 +1160,8 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val savedPath = savePhotoToInternalStorage(context, uri) ?: uri.toString()
             preferences.setPhotoWidgetUri(savedPath)
-            _uiState.update { it.copy(photoWidgetUri = savedPath) }
+            preferences.setPhotoWidgetEnabled(true)
+            _uiState.update { it.copy(photoWidgetUri = savedPath, isPhotoWidgetEnabled = true) }
         }
     }
 
@@ -1704,6 +1725,27 @@ class MainViewModel(
         _uiState.update { it.copy(appFolders = current) }
     }
 
+    fun dismissLockGestureSetupDialog() {
+        _uiState.update { it.copy(isLockGestureSetupDialogOpen = false) }
+    }
+
+    fun dismissNotificationGesturePrompt() {
+        _uiState.update { it.copy(notificationGesturePromptAction = null) }
+    }
+
+    private fun tryExpandSystemStatusBar(methodName: String, context: Context): Boolean {
+        return try {
+            val statusBarService = context.getSystemService("statusbar") ?: return false
+            val statusBarManager = Class.forName("android.app.StatusBarManager")
+            val method = statusBarManager.getMethod(methodName)
+            method.invoke(statusBarService)
+            // No Android 12+, reflection em StatusBarManager costuma ser ignorada silenciosamente pelo sistema sem lançar Exception
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun executeGestureAction(actionKey: String, context: Context) {
         when {
             actionKey == "launcher_settings" -> openSettings()
@@ -1714,28 +1756,29 @@ class MainViewModel(
                     })
                 }
             }
+            actionKey == "toggle_torch" -> toggleTorch()
+            actionKey == "standby_mode" -> {
+                requirePro("Modo StandBy Pro") { openPhotoStandBy() }
+            }
+            actionKey == "open_notifications_hub" -> {
+                requirePro("Hub de Notificações") { openNotificationsHub() }
+            }
             actionKey == "notifications" -> {
-                val opened = TesseraAccessibilityService.openNotifications()
-                if (!opened) {
-                    try {
-                        val statusBarService = context.getSystemService("statusbar")
-                        val statusBarManager = Class.forName("android.app.StatusBarManager")
-                        val method = statusBarManager.getMethod("expandNotificationsPanel")
-                        method.invoke(statusBarService)
-                    } catch (_: Exception) {
-                    }
+                val res = GestureFallbackResolver.resolveSystemShade(
+                    tryAccessibilityShade = { TesseraAccessibilityService.openNotifications() },
+                    tryLegacyStatusBarReflection = { tryExpandSystemStatusBar("expandNotificationsPanel", context) }
+                )
+                if (res == GestureFallbackResolver.SystemShadeResolution.NEEDS_SETUP) {
+                    _uiState.update { it.copy(notificationGesturePromptAction = "notifications") }
                 }
             }
             actionKey == "quick_settings" -> {
-                val opened = TesseraAccessibilityService.openQuickSettings()
-                if (!opened) {
-                    try {
-                        val statusBarService = context.getSystemService("statusbar")
-                        val statusBarManager = Class.forName("android.app.StatusBarManager")
-                        val method = statusBarManager.getMethod("expandSettingsPanel")
-                        method.invoke(statusBarService)
-                    } catch (_: Exception) {
-                    }
+                val res = GestureFallbackResolver.resolveSystemShade(
+                    tryAccessibilityShade = { TesseraAccessibilityService.openQuickSettings() },
+                    tryLegacyStatusBarReflection = { tryExpandSystemStatusBar("expandSettingsPanel", context) }
+                )
+                if (res == GestureFallbackResolver.SystemShadeResolution.NEEDS_SETUP) {
+                    _uiState.update { it.copy(notificationGesturePromptAction = "quick_settings") }
                 }
             }
             actionKey == "open_keyboard" -> {
@@ -1743,18 +1786,12 @@ class MainViewModel(
                 openDrawer()
             }
             actionKey == "lock_screen" -> {
-                val locked = TesseraAccessibilityService.lockScreen()
-                if (!locked) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "Ative o Serviço de Acessibilidade do Tessera para bloquear a tela",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                    runCatching {
-                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        })
-                    }
+                val res = GestureFallbackResolver.resolveLockScreen(
+                    tryAccessibilityLock = { TesseraAccessibilityService.lockScreen() },
+                    tryDeviceAdminLock = { TesseraDeviceAdminReceiver.lockNow(context) }
+                )
+                if (res == GestureFallbackResolver.LockResolution.NEEDS_SETUP) {
+                    _uiState.update { it.copy(isLockGestureSetupDialogOpen = true) }
                 }
             }
             actionKey == "open_feed" -> {
@@ -2334,6 +2371,7 @@ class MainViewModel(
         } catch (_: Exception) { false }
 
         val hasUsage = screenTimeHelper.hasUsagePermission()
+        val hasDeviceAdmin = TesseraDeviceAdminReceiver.isAdminActive(context)
 
         _uiState.update {
             it.copy(
@@ -2341,6 +2379,7 @@ class MainViewModel(
                 hasMusicPermission = hasMusic,
                 hasMediaImagesPermission = hasImages,
                 hasAccessibilityService = hasA11y,
+                hasDeviceAdminLock = hasDeviceAdmin,
                 hasUsageAccessPermission = hasUsage,
                 hasContactsPermission = contactSearchHelper.hasContactsPermission(),
                 hasNotificationAccess = TesseraMediaService.isNotificationAccessGranted(context),
@@ -2472,6 +2511,7 @@ class MainViewModel(
     fun warmUpLateralPanel() {
         if (!_uiState.value.hasProAccess || _uiState.value.leftScreenMode == "disabled") return
         if (_uiState.value.leftScreenMode == "widgets" || _uiState.value.leftScreenMode == "both") {
+            refreshRamOnce()
             refreshPredictedApps()
             refreshWeather()
             refreshScreenTime()
@@ -2893,6 +2933,9 @@ class MainViewModel(
                 isSmartStackRotateEnabled = preferences.isSmartStackRotateEnabled(),
                 isScreenTimeWidgetEnabled = preferences.isScreenTimeWidgetEnabled(),
                 hasUsageAccessPermission = screenTimeHelper.hasUsagePermission(),
+                hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(appContext),
+                googleAccountEmail = preferences.getGoogleAccountEmail(),
+                googleAccountName = preferences.getGoogleAccountName(),
                 isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed()
 
             )
@@ -3481,6 +3524,105 @@ class MainViewModel(
             }
         }
         return false
+    }
+
+    fun clearGoogleAuthFeedback() {
+        _uiState.update { it.copy(googleAuthFeedback = null) }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        if (_uiState.value.isGoogleAuthLoading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGoogleAuthLoading = true,
+                    googleAuthFeedback = null
+                )
+            }
+            when (val outcome = GoogleAuthHelper.requestGoogleSignIn(activityContext)) {
+                is GoogleSignInOutcome.Cancelled -> {
+                    _uiState.update { it.copy(isGoogleAuthLoading = false) }
+                }
+                is GoogleSignInOutcome.Unavailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleAuthLoading = false,
+                            googleAuthFeedback = outcome.reason
+                        )
+                    }
+                }
+                is GoogleSignInOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleAuthLoading = false,
+                            googleAuthFeedback = outcome.message
+                        )
+                    }
+                }
+                is GoogleSignInOutcome.Success -> {
+                    val cred = outcome.credential
+                    billingDelegate.authenticateWithGoogle(cred.idToken)
+                        .onSuccess { auth ->
+                            val preferredName = auth.user.givenName?.takeIf { it.isNotBlank() }
+                                ?: auth.user.displayName?.substringBefore(" ")?.takeIf { it.isNotBlank() }
+                                ?: cred.givenName?.takeIf { it.isNotBlank() }
+                            preferences.saveGoogleAccount(
+                                sub = auth.user.sub,
+                                email = auth.user.email,
+                                name = auth.user.displayName ?: cred.displayName
+                            )
+                            if (preferences.getGreetingUserName().isBlank() && !preferredName.isNullOrBlank()) {
+                                preferences.setGreetingUserName(preferredName)
+                            }
+                            val license = auth.licenseInfo
+                            if (license != null && license.isCurrentlyValid()) {
+                                preferences.saveLicenseInfo(license)
+                            } else if (preferences.getLicenseInfo().licensedEmail.isNullOrBlank()) {
+                                val cur = preferences.getLicenseInfo()
+                                preferences.saveLicenseInfo(cur.copy(licensedEmail = auth.user.email))
+                            }
+                            refreshLicenseStatus()
+                            _uiState.update { state ->
+                                state.copy(
+                                    isGoogleAuthLoading = false,
+                                    googleAccountEmail = auth.user.email,
+                                    googleAccountName = auth.user.displayName ?: preferredName,
+                                    greetingUserName = preferences.getGreetingUserName(),
+                                    licenseInfo = preferences.getLicenseInfo(),
+                                    googleAuthFeedback = auth.message ?: "Conta ${auth.user.email} conectada!"
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            // Mesmo se o Worker falhar temporariamente offline, preserva nome/email locais sem conceder Pro falso
+                            val fallbackName = cred.givenName?.takeIf { it.isNotBlank() }
+                                ?: cred.displayName?.substringBefore(" ")?.takeIf { it.isNotBlank() }
+                            if (preferences.getGreetingUserName().isBlank() && !fallbackName.isNullOrBlank()) {
+                                preferences.setGreetingUserName(fallbackName)
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    isGoogleAuthLoading = false,
+                                    greetingUserName = preferences.getGreetingUserName(),
+                                    googleAuthFeedback = err.localizedMessage
+                                        ?: "Não foi possível validar sua conta no servidor agora."
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    fun signOutGoogleAccount() {
+        preferences.clearGoogleAccount()
+        _uiState.update {
+            it.copy(
+                googleAccountEmail = null,
+                googleAccountName = null,
+                googleAuthFeedback = "Conta Google desconectada deste dispositivo."
+            )
+        }
     }
 
     companion object {

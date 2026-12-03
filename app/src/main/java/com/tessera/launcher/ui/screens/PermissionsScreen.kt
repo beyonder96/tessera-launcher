@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.People
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
 import com.tessera.launcher.data.service.TesseraMediaService
 import com.tessera.launcher.ui.components.AnimatedPermissionsProgressCard
 import com.tessera.launcher.ui.components.DefaultLauncherAnimatedCard
@@ -210,6 +212,7 @@ fun PermissionsScreen(
         uiState.hasCalendarPermission,
         uiState.hasContactsPermission,
         uiState.isDefaultLauncher,
+        uiState.hasDeviceAdminLock,
         uiState.hasNotificationAccess,
         hasNotificationPolicyAccess,
         uiState.hasAccessibilityService,
@@ -220,6 +223,7 @@ fun PermissionsScreen(
             uiState.hasCalendarPermission,
             uiState.hasContactsPermission,
             uiState.isDefaultLauncher,
+            uiState.hasDeviceAdminLock,
             uiState.hasNotificationAccess,
             hasNotificationPolicyAccess,
             uiState.hasAccessibilityService,
@@ -292,7 +296,7 @@ fun PermissionsScreen(
             // Resumo Animado de Progresso
             AnimatedPermissionsProgressCard(
                 grantedCount = grantedCount,
-                totalCount = 8,
+                totalCount = 9,
                 accent = accent,
                 isLight = isLight
             )
@@ -403,14 +407,44 @@ fun PermissionsScreen(
                         primaryTextColor = primaryTextColor,
                         secondaryTextColor = secondaryTextColor
                     )
+
+                    PermissionDivider(dividerColor)
+
+                    // 4. Bloqueio de Tela Rápido (Administrador do Dispositivo — 1 toque, sem Configurações Restritas)
+                    PermissionRow(
+                        icon = Icons.Outlined.Lock,
+                        title = "Bloqueio rápido (2× toque)",
+                        subtitle = if (uiState.hasDeviceAdminLock) {
+                            "Ativo via Admin do Dispositivo • toque para desativar antes de desinstalar"
+                        } else {
+                            "Ativação em 1 toque sem precisar de Acessibilidade"
+                        },
+                        isChecked = uiState.hasDeviceAdminLock,
+                        onCheckedChange = {
+                            if (uiState.hasDeviceAdminLock) {
+                                TesseraDeviceAdminReceiver.deactivate(context)
+                                viewModel.refreshAllPermissions(context)
+                                Toast.makeText(context, "Admin do Dispositivo desativado.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                runCatching {
+                                    roleRequestLauncher.launch(TesseraDeviceAdminReceiver.createActivationIntent(context))
+                                }
+                            }
+                        },
+                        isLightMode = isLight,
+                        accentColor = accent,
+                        iconBoxBg = iconBoxBg,
+                        primaryTextColor = primaryTextColor,
+                        secondaryTextColor = secondaryTextColor
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(26.dp))
 
-            // SEÇÃO 2: ACESSOS DO SISTEMA (CONFIGURAÇÕES DO ANDROID)
+            // SEÇÃO 2: INTEGRAÇÕES AVANÇADAS DO SISTEMA (OPCIONAIS)
             Text(
-                text = "ACESSOS DO SISTEMA (CONFIGURAÇÕES DO ANDROID)",
+                text = "INTEGRAÇÕES AVANÇADAS (OPCIONAIS)",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -420,7 +454,7 @@ fun PermissionsScreen(
                 modifier = Modifier.padding(start = 6.dp, bottom = 4.dp)
             )
             Text(
-                text = "Exigência de segurança do Android: permissões de sistema requerem autorização nas telas oficiais de configuração.",
+                text = "Necessárias apenas para música ao vivo, tempo de tela ou puxar a cortina nativa do Android.",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = secondaryTextColor,
                 modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
@@ -490,7 +524,7 @@ fun PermissionsScreen(
 
                     PermissionDivider(dividerColor)
 
-                    // 3. Serviço de Acessibilidade
+                    // 3. Serviço de Acessibilidade (Modo Avançado Opcional)
                     val openAccessibilitySettings = {
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
@@ -500,8 +534,8 @@ fun PermissionsScreen(
                     }
                     PermissionRow(
                         icon = Icons.Outlined.AccessibilityNew,
-                        title = "Serviço de acessibilidade",
-                        subtitle = "Gestos de toque duplo para bloquear a tela e ações rápidas",
+                        title = "Acessibilidade (Modo Avançado)",
+                        subtitle = "Opcional: puxar cortina nativa ou bloquear tela mantendo biometria",
                         isChecked = uiState.hasAccessibilityService,
                         onCheckedChange = {
                             if (!uiState.hasAccessibilityService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

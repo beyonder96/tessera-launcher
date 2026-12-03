@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">Tessera Launcher</string>
-    <string name="accessibility_service_description">Permite que o Tessera Launcher execute gestos do sistema, como bloquear a tela, expandir a barra de notificações e abrir configurações rápidas.</string>
+    <string name="accessibility_service_description">Opcional: permite puxar notificações, configurações rápidas e bloquear a tela mantendo biometria via gestos.</string>
+    <string name="device_admin_label">Tessera Launcher — Bloqueio de Tela</string>
+    <string name="device_admin_description">Usado exclusivamente para apagar e bloquear a tela ao dar dois toques no fundo vazio, sem ler conteúdo da tela.</string>
 </resources>

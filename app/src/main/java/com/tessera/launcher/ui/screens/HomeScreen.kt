@@ -124,6 +124,7 @@ import com.tessera.launcher.data.helper.ContactInfo
 import com.tessera.launcher.data.helper.TesseraCrashHandler
 import com.tessera.launcher.data.license.BillingConfig
 import com.tessera.launcher.data.model.AppInfo
+import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
 import com.tessera.launcher.data.service.TesseraMediaService
 import com.tessera.launcher.ui.TesseraLauncherUpdateDialog
 import com.tessera.launcher.ui.components.AiResponseCard
@@ -815,6 +816,7 @@ fun HomeScreen(
                         onPickPhoto = { onPickPhoto() },
                         onRemovePhoto = { viewModel.clearPhotoWidget(context) },
                         onPhotoClick = { viewModel.openPhotoStandBy() },
+                        onDisableWidget = { viewModel.setPhotoWidgetEnabled(false) },
                         isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -2212,6 +2214,91 @@ fun HomeScreen(
                 dismissButton = {
                     TextButton(onClick = { viewModel.dismissSafeModeRecovery() }) {
                         Text("Continuar Assim")
+                    }
+                }
+            )
+        }
+
+        if (uiState.isLockGestureSetupDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissLockGestureSetupDialog() },
+                title = { Text("Bloquear Tela com 2 Toques") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Ative o Bloqueio Rápido em 1 toque (Administrador do Dispositivo — sem bloqueio do Android 13+) ou escolha outra ação para o gesto de toque duplo."
+                        )
+                        TextButton(
+                            onClick = {
+                                viewModel.dismissLockGestureSetupDialog()
+                                viewModel.openSettings()
+                                viewModel.navigateToSettingsSubScreen(SettingsSubScreen.GESTURES)
+                            }
+                        ) {
+                            Text("Trocar Ação do Gesto")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissLockGestureSetupDialog()
+                            runCatching {
+                                context.startActivity(
+                                    TesseraDeviceAdminReceiver.createActivationIntent(context).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                    ) {
+                        Text("Ativar em 1 Toque")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissLockGestureSetupDialog()
+                            viewModel.openSettings()
+                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.PERMISSIONS)
+                        }
+                    ) {
+                        Text("Acessibilidade (Opcional)")
+                    }
+                }
+            )
+        }
+
+        uiState.notificationGesturePromptAction?.let { pendingAction ->
+            val actionLabel = if (pendingAction == "quick_settings") "Configurações Rápidas" else "Cortina de Notificações"
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissNotificationGesturePrompt() },
+                title = { Text("Ação de Sistema Opcional") },
+                text = {
+                    Text(
+                        "No Android 12+, abrir \"$actionLabel\" por gesto exige Acessibilidade opcional. Você pode trocar este gesto para o Hub interno/Busca (sem permissões) ou habilitar Acessibilidade."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissNotificationGesturePrompt()
+                            viewModel.openSettings()
+                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.GESTURES)
+                        }
+                    ) {
+                        Text("Trocar Gesto")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissNotificationGesturePrompt()
+                            viewModel.openSettings()
+                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.PERMISSIONS)
+                        }
+                    ) {
+                        Text("Ver Permissões")
                     }
                 }
             )

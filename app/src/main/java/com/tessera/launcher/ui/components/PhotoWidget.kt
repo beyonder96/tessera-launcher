@@ -71,6 +71,7 @@ fun PhotoWidget(
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     onPhotoClick: () -> Unit = {},
+    onDisableWidget: (() -> Unit)? = null,
     isLiquidGlass: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -136,19 +137,38 @@ fun PhotoWidget(
                         Text("Trocar foto", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showOptionsDialog = false
-                                onRemovePhoto()
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Remover foto", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                    if (!photoUriString.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showOptionsDialog = false
+                                    onRemovePhoto()
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Remover foto", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                        }
+                    }
+
+                    if (onDisableWidget != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showOptionsDialog = false
+                                    onDisableWidget()
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Ocultar da Tela Inicial", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                        }
                     }
                 }
             },
@@ -206,7 +226,7 @@ fun PhotoWidget(
                         }
                     },
                     onLongPress = {
-                        if (bitmap != null) {
+                        if (bitmap != null || onDisableWidget != null) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             showOptionsDialog = true
                         }

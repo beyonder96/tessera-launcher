@@ -709,14 +709,14 @@ fun RestrictedSettingsGuideDialog(
                         .padding(18.dp)
                 ) {
                     Text(
-                        text = "Liberar $permissionName",
+                        text = "Liberar $permissionName (Opcional)",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = textPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Se a chave aparecer cinza/bloqueada no Android, faça primeiro o Passo 1 e depois o Passo 2.",
+                        text = "Em APKs instalados direto no Android 13–15+, chaves avançadas ficam cinzas por padrão. Para liberar, toque no Passo 1 (menu ⋮ -> Permitir configurações restritas) e depois no Passo 2.",
                         fontSize = 12.sp,
                         color = textSecondary,
                         lineHeight = 16.5.sp

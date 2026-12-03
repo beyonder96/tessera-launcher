@@ -80,6 +80,9 @@ class BillingAndLicenseDelegate(
     suspend fun restorePurchasesByEmail(email: String): Result<PaymentStatusResult> =
         paymentClient.restorePurchasesByEmail(email)
 
+    suspend fun authenticateWithGoogle(idToken: String) =
+        paymentClient.authenticateWithGoogle(idToken)
+
     fun saveValidLicense(info: LicenseInfo) {
         preferences.saveLicenseInfo(info)
     }
