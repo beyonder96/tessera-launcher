@@ -12,7 +12,7 @@ class LateralPanelStateTest {
     @Test
     fun testInitialLateralPanelState() {
         val state = LauncherUiState()
-        assertEquals("disabled", state.leftScreenMode)
+        assertEquals("widgets", state.leftScreenMode)
         assertEquals(0, state.lateralPanelTab)
         assertFalse(state.isFeedOpen)
         assertTrue(state.isFeedEnabled)

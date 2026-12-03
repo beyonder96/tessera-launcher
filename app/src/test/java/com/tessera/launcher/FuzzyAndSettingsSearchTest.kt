@@ -32,11 +32,29 @@ class FuzzyAndSettingsSearchTest {
         val delegate = SearchAndDrawerDelegate()
         val spotify = AppInfo(label = "Spotify", packageName = "com.spotify.music", activityName = ".Main")
         val music = AppInfo(label = "Música", packageName = "com.android.music", activityName = ".Music")
+        val calc = AppInfo(label = "Cálculo", packageName = "com.tessera.calc", activityName = ".Calc")
         val whatsapp = AppInfo(label = "WhatsApp", packageName = "com.whatsapp", activityName = ".Home")
-        val catalog = listOf(spotify, music, whatsapp)
+        val catalog = listOf(spotify, music, calc, whatsapp)
 
         // Diacritic-insensitive search matches & triggers auto-launch when unambiguous
         val cleanResult = delegate.filterApps(
+            allApps = catalog,
+            query = "calculo",
+            hiddenAppsPackages = emptySet(),
+            isPinUnlocked = false,
+            isExactSearch = false,
+            isZenModeActive = false,
+            zenModeAllowedApps = emptySet(),
+            isAppCategoriesEnabled = false,
+            selectedCategory = AppCategory.ALL,
+            isAutoLaunchEnabled = true,
+            matchingSettingsCount = 0
+        )
+        assertEquals(listOf("com.tessera.calc"), cleanResult.filteredApps.map { it.packageName })
+        assertNotNull(cleanResult.autoLaunchCandidate)
+
+        // Semantic search ("musica") ranks exact accented label first and also surfaces Spotify
+        val semanticResult = delegate.filterApps(
             allApps = catalog,
             query = "musica",
             hiddenAppsPackages = emptySet(),
@@ -49,8 +67,8 @@ class FuzzyAndSettingsSearchTest {
             isAutoLaunchEnabled = true,
             matchingSettingsCount = 0
         )
-        assertEquals(listOf("com.android.music"), cleanResult.filteredApps.map { it.packageName })
-        assertNotNull(cleanResult.autoLaunchCandidate)
+        assertEquals(listOf("com.android.music", "com.spotify.music"), semanticResult.filteredApps.map { it.packageName })
+        assertNull(semanticResult.autoLaunchCandidate)
 
         // Typo (fuzzy-only) finds Spotify cleanly, but does NOT surprise-auto-launch
         val fuzzyResult = delegate.filterApps(
@@ -72,7 +90,7 @@ class FuzzyAndSettingsSearchTest {
         // Concurrent Settings match suppresses auto-launch
         val withSettingsResult = delegate.filterApps(
             allApps = catalog,
-            query = "musica",
+            query = "calculo",
             hiddenAppsPackages = emptySet(),
             isPinUnlocked = false,
             isExactSearch = false,
