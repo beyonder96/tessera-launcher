@@ -103,6 +103,7 @@ dependencies {
   implementation(libs.androidx.browser)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services.auth)
+  implementation(libs.androidx.fragment)
   implementation(libs.google.identity.googleid)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
