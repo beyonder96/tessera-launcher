@@ -1335,7 +1335,7 @@ fun HomeScreen(
                                          },
                                          modifier = Modifier.animateItem(
                                              fadeInSpec = tween(160),
-                                             placementSpec = Tessera.motion.springStandard,
+                                             placementSpec = Tessera.motion.springSpatialOffset,
                                              fadeOutSpec = tween(120)
                                          )
                                      )
