@@ -1,0 +1,111 @@
+name: Issue Auto-Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  triage:
+    name: Auto-label & Acknowledge Issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Triage issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const title = (issue.title || '').toLowerCase();
+            const body = (issue.body || '').toLowerCase();
+            const text = `${title}\n${body}`;
+
+            const labels = new Set((issue.labels || []).map(l => l.name));
+
+            const isBugReport =
+              title.includes('[bug') ||
+              text.includes('diagnóstico automático') ||
+              text.includes('exception') ||
+              text.includes('illegalargumentexception') ||
+              text.includes('nullpointerexception') ||
+              text.includes('stacktrace') ||
+              text.includes('crash') ||
+              text.includes('falha') ||
+              text.includes('erro');
+
+            const isEnhancement =
+              title.includes('[feature') ||
+              title.includes('[sugest') ||
+              text.includes('melhoria') ||
+              text.includes('sugestão') ||
+              text.includes('adicionar suporte') ||
+              text.includes('feature request');
+
+            const isAccessibility =
+              text.includes('acessibilidade') ||
+              text.includes('accessibility') ||
+              text.includes('talkback') ||
+              text.includes('leitor de tela');
+
+            const isDocumentation =
+              text.includes('documentação') ||
+              text.includes('documentation') ||
+              text.includes('readme');
+
+            const isQuestion =
+              !isBugReport &&
+              !isEnhancement &&
+              (title.includes('[dúvida') ||
+               title.includes('como ') ||
+               title.endsWith('?'));
+
+            if (isBugReport) labels.add('bug');
+            if (isEnhancement) labels.add('enhancement');
+            if (isAccessibility) labels.add('accessibility');
+            if (isDocumentation) labels.add('documentation');
+            if (isQuestion) labels.add('question');
+
+            if (labels.size > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: Array.from(labels)
+              });
+            }
+
+            const versionMatch = (issue.body || '').match(/\*\*Versão:\*\*\s*(.+)/i);
+            const deviceMatch = (issue.body || '').match(/\*\*Aparelho:\*\*\s*(.+)/i);
+            const sdkMatch = (issue.body || '').match(/\*\*Android SDK:\*\*\s*(.+)/i);
+
+            let commentBody;
+            if (isBugReport && (versionMatch || deviceMatch || text.includes('diagnóstico automático'))) {
+              const details = [
+                versionMatch ? `- **Versão:** ${versionMatch[1].trim()}` : null,
+                deviceMatch ? `- **Aparelho:** ${deviceMatch[1].trim()}` : null,
+                sdkMatch ? `- **SDK:** ${sdkMatch[1].trim()}` : null,
+              ].filter(Boolean).join('\n');
+
+              commentBody = [
+                '🤖 **Triagem automática**',
+                '',
+                'Obrigado pelo envio do relatório! A issue foi classificada automaticamente como `bug` e entrou na fila de análise.',
+                details ? `\n${details}` : '',
+              ].join('\n');
+            } else {
+              const applied = Array.from(labels).map(l => `\`${l}\``).join(', ');
+              commentBody = [
+                '🤖 **Triagem automática**',
+                '',
+                `Obrigado por abrir esta issue!${applied ? ` Labels aplicadas: ${applied}.` : ''}`,
+                'Ela será analisada em breve.',
+              ].join('\n');
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: commentBody
+            });
