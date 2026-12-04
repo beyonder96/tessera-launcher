@@ -27,8 +27,8 @@ KEY_PREFIX = "TESS"
 
 # Chave pública padrão embutida no LicenseManager.kt (X.509 SPKI Base64)
 DEFAULT_PUBLIC_KEY_SPKI_B64 = (
-    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5XowBhqkxRpiPdi+sXOy2j9bq9/h"
-    "LBfzImwVPZu3zl5vWlqtgUzvg1NNPeOJGbkCSFKoSTY8tKL3cbZhds4M+w=="
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc/dtNIizYetfz+/2DxHQ+eqjeJeH"
+    "WjvR5c9ryVbDpoE/ui/k+rExRnOum7Ni2HVi5evIizouUKS/oBxOj7sRNw=="
 )
 
 KEY_TYPES = {
