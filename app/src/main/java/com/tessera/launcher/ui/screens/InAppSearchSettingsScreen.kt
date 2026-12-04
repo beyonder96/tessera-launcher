@@ -152,7 +152,7 @@ fun InAppSearchSettingsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             LazyColumn(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                items(allApps, key = { it.packageName }) { app ->
+                items(allApps, key = { it.uniqueKey }) { app ->
                     val isChecked = uiState.inAppSearchPackages.contains(app.packageName)
                     Row(
                         modifier = Modifier

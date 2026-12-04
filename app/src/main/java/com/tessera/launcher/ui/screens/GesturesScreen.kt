@@ -1094,7 +1094,7 @@ private fun BrowseAppsSheetContent(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            items(filtered, key = { it.packageName }) { app ->
+            items(filtered, key = { it.uniqueKey }) { app ->
                 val isExpanded = expandedPackage == app.packageName
                 val shortcuts = appShortcutsMap[app.packageName] ?: emptyList()
 
