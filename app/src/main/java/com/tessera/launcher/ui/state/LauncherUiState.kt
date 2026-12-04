@@ -44,6 +44,27 @@ sealed interface FeedState {
     data class Error(val message: String) : FeedState
 }
 
+enum class AppUpdateStage {
+    IDLE,
+    DOWNLOADING,
+    VERIFYING,
+    PERMISSION_REQUIRED,
+    READY_TO_INSTALL,
+    ERROR
+}
+
+@Immutable
+data class AppUpdateProgressState(
+    val stage: AppUpdateStage = AppUpdateStage.IDLE,
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = -1L,
+    val downloadedApkPath: String? = null,
+    val errorMessage: String? = null
+) {
+    val progressFraction: Float?
+        get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
+}
+
 enum class WidgetConfigType {
     CALENDAR,
     BATTERY,
@@ -338,6 +359,7 @@ data class LauncherUiState(
     val appUpdateInfo: AppUpdateInfo? = null,
     val isCheckingAppUpdate: Boolean = false,
     val isAppUpdateDialogOpen: Boolean = false,
+    val appUpdateState: AppUpdateProgressState = AppUpdateProgressState(),
 
     // Licenciamento Comercial, Checkout Mercado Pago, Onboarding e Safe Mode
     val licenseStatus: LicenseStatus = LicenseStatus(),

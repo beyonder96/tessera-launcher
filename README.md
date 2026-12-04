@@ -61,7 +61,16 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.1](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.1)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.2](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.2)
+
+### 🆕 Novidades na v4.3.2
+- 🔄 **Atualizações Integradas no Próprio App:**
+  - Novo fluxo completo de atualização dentro do Tessera Launcher: download direto do APK com barra de progresso em tempo real, validação de redirecionamentos HTTPS, verificação de integridade **SHA-256**, solicitação guiada da permissão de instalação e abertura imediata do instalador via `FileProvider` — sem sair para o navegador.
+- ✨ **StandBy Pro — Troca Animada de Cards & Visual Limpo:**
+  - Os cards do **Dashboard StandBy** (Clima, Agenda, Mídia e Bateria) agora trocam fisicamente de lugar com o card do topo com física de mola, profundidade 3D, aura radial colorida e reflexo diagonal na chegada.
+  - Removidos os pontos indicadores laterais e a tela de Relógio Pastel + Música, deixando a navegação do StandBy mais limpa e direta.
+- 🛡️ **Estabilidade da Lista de Apps:**
+  - Uso de `uniqueKey` nas listas `LazyColumn` para evitar crashes por chaves duplicadas com múltiplos perfis/apps.
 
 ### 🆕 Novidades na v4.3.1
 - 🧭 **Correção Crítica da Tela Inicial & Gestos (Primeiro Uso):**

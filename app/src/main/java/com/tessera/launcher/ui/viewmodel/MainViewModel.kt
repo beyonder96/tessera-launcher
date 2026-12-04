@@ -45,6 +45,8 @@ import com.tessera.launcher.ui.viewmodel.delegates.GestureFallbackResolver
 import com.tessera.launcher.ui.components.MathEvaluator
 import com.tessera.launcher.ui.components.NoteTask
 import com.tessera.launcher.ui.state.AppFolder
+import com.tessera.launcher.ui.state.AppUpdateProgressState
+import com.tessera.launcher.ui.state.AppUpdateStage
 import com.tessera.launcher.ui.state.AppsListState
 import com.tessera.launcher.ui.state.DEFAULT_COMMANDS_LIST
 import com.tessera.launcher.ui.state.FeedState
@@ -3001,7 +3003,9 @@ class MainViewModel(
         }
     }
 
-    // Gerenciador de Atualizações do Launcher (GitHub Releases)
+    // Gerenciador de Atualizações do Launcher (GitHub Releases — Download & Instalação In-App)
+    private var appUpdateDownloadJob: Job? = null
+
     fun checkForLauncherUpdates(force: Boolean = true, userInitiated: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingAppUpdate = true) }
@@ -3050,9 +3054,156 @@ class MainViewModel(
         _uiState.update { it.copy(isAppUpdateDialogOpen = false) }
     }
 
-    fun downloadAndInstallUpdate(context: Context, downloadUrl: String) {
-        dismissAppUpdateDialog()
-        com.tessera.launcher.data.helper.TesseraUpdateManager.launchDownload(context, downloadUrl)
+    fun startInAppUpdate(context: Context) {
+        val info = _uiState.value.appUpdateInfo ?: return
+        val currentStage = _uiState.value.appUpdateState.stage
+        if (currentStage == AppUpdateStage.DOWNLOADING || currentStage == AppUpdateStage.VERIFYING) {
+            return
+        }
+
+        if (!info.hasDirectApk) {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = AppUpdateProgressState(
+                        stage = AppUpdateStage.ERROR,
+                        errorMessage = "Nenhum arquivo APK foi encontrado nesta release."
+                    )
+                )
+            }
+            return
+        }
+
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = AppUpdateProgressState(
+                        stage = AppUpdateStage.DOWNLOADING,
+                        bytesDownloaded = 0L,
+                        totalBytes = -1L
+                    )
+                )
+            }
+
+            val result = com.tessera.launcher.data.helper.TesseraUpdateManager.downloadAndVerifyApk(
+                context = appContext,
+                updateInfo = info,
+                onDownloadProgress = { downloaded, total ->
+                    _uiState.update { current ->
+                        if (current.appUpdateState.stage != AppUpdateStage.DOWNLOADING) {
+                            current
+                        } else {
+                            current.copy(
+                                appUpdateState = current.appUpdateState.copy(
+                                    bytesDownloaded = downloaded,
+                                    totalBytes = total
+                                )
+                            )
+                        }
+                    }
+                },
+                onVerifying = {
+                    _uiState.update { current ->
+                        current.copy(
+                            appUpdateState = current.appUpdateState.copy(
+                                stage = AppUpdateStage.VERIFYING
+                            )
+                        )
+                    }
+                }
+            )
+
+            result.fold(
+                onSuccess = { apkFile ->
+                    val hasInstallPerm = com.tessera.launcher.data.helper.TesseraUpdateManager
+                        .canRequestPackageInstalls(appContext)
+                    if (hasInstallPerm) {
+                        _uiState.update {
+                            it.copy(
+                                appUpdateState = AppUpdateProgressState(
+                                    stage = AppUpdateStage.READY_TO_INSTALL,
+                                    bytesDownloaded = apkFile.length(),
+                                    totalBytes = apkFile.length(),
+                                    downloadedApkPath = apkFile.absolutePath
+                                )
+                            )
+                        }
+                        com.tessera.launcher.data.helper.TesseraUpdateManager.installApk(context, apkFile)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                appUpdateState = AppUpdateProgressState(
+                                    stage = AppUpdateStage.PERMISSION_REQUIRED,
+                                    bytesDownloaded = apkFile.length(),
+                                    totalBytes = apkFile.length(),
+                                    downloadedApkPath = apkFile.absolutePath
+                                )
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = AppUpdateProgressState(
+                                stage = AppUpdateStage.ERROR,
+                                errorMessage = err.message ?: "Erro ao baixar a atualização."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelInAppUpdate() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        com.tessera.launcher.data.helper.TesseraUpdateManager.cleanupPartialDownloads(appContext)
+        _uiState.update { it.copy(appUpdateState = AppUpdateProgressState()) }
+    }
+
+    fun installOrRequestUpdatePermission(context: Context) {
+        val state = _uiState.value.appUpdateState
+        val apkFile = state.downloadedApkPath?.let { File(it) }?.takeIf { it.exists() }
+        if (apkFile == null) {
+            startInAppUpdate(context)
+            return
+        }
+        val manager = com.tessera.launcher.data.helper.TesseraUpdateManager
+        if (!manager.canRequestPackageInstalls(appContext)) {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = state.copy(stage = AppUpdateStage.PERMISSION_REQUIRED)
+                )
+            }
+            manager.openInstallPermissionSettings(context)
+        } else {
+            _uiState.update {
+                it.copy(
+                    appUpdateState = state.copy(stage = AppUpdateStage.READY_TO_INSTALL)
+                )
+            }
+            manager.installApk(context, apkFile)
+        }
+    }
+
+    fun onResumeAfterInstallPermission(context: Context) {
+        val state = _uiState.value.appUpdateState
+        if (state.stage != AppUpdateStage.PERMISSION_REQUIRED) return
+        val manager = com.tessera.launcher.data.helper.TesseraUpdateManager
+        if (!manager.canRequestPackageInstalls(appContext)) return
+        val apkFile = state.downloadedApkPath?.let { File(it) }?.takeIf { it.exists() } ?: return
+        _uiState.update {
+            it.copy(
+                appUpdateState = state.copy(stage = AppUpdateStage.READY_TO_INSTALL)
+            )
+        }
+        manager.installApk(context, apkFile)
+    }
+
+    fun downloadAndInstallUpdate(context: Context, @Suppress("UNUSED_PARAMETER") downloadUrl: String = "") {
+        startInAppUpdate(context)
     }
 
     // Licenciamento Comercial, Bloqueio Suave Pro, Onboarding e Modo de Segurança

@@ -315,6 +315,7 @@ fun DeveloperScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         TesseraLauncherUpdatePill(
                             updateInfo = uiState.appUpdateInfo,
+                            updateState = uiState.appUpdateState,
                             onClick = { viewModel.openAppUpdateDialog() }
                         )
                     }
@@ -427,11 +428,15 @@ fun DeveloperScreen(
                         icon = Icons.Outlined.SystemUpdate,
                         title = "Verificar Atualizações",
                         subtitle = if (uiState.appUpdateInfo?.hasUpdate == true)
-                            "Nova versão v${uiState.appUpdateInfo?.remoteVersion} disponível no GitHub!"
+                            "Nova versão v${uiState.appUpdateInfo?.remoteVersion} disponível para atualizar no app!"
                         else
-                            "Consultar GitHub Releases por novas versões do Launcher",
+                            "Verificar e instalar novas versões diretamente no app",
                         onClick = {
-                            viewModel.checkForLauncherUpdates(force = true, userInitiated = true)
+                            if (uiState.appUpdateInfo?.hasUpdate == true) {
+                                viewModel.openAppUpdateDialog()
+                            } else {
+                                viewModel.checkForLauncherUpdates(force = true, userInitiated = true)
+                            }
                         },
                         isLight = isLight
                     )

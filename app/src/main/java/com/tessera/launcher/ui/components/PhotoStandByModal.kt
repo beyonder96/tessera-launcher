@@ -115,7 +115,6 @@ import kotlinx.coroutines.withContext
 enum class StandByViewMode(val key: String, val label: String, val icon: ImageVector) {
     CLOCK_TALL("CLOCK_TALL", "Relógio", Icons.Outlined.Schedule),
     DASHBOARD("DASHBOARD", "Painel", Icons.Outlined.GridView),
-    PASTEL_MUSIC("PASTEL_MUSIC", "Relógio & Música", Icons.Outlined.Palette),
     FULL_MUSIC("FULL_MUSIC", "Música", Icons.Outlined.MusicNote),
     AGENDA("AGENDA", "Agenda", Icons.Outlined.Event),
     PHOTO("PHOTO", "Foto", Icons.Outlined.Photo);
@@ -183,13 +182,12 @@ enum class StandByColorPreset(val key: String, val label: String) {
 
 /**
  * Modo StandBy Pro (Ambient Smart Display — Navegação por Swipe Horizontal).
- * - 6 telas limpas acessadas via swipe horizontal:
+ * - 5 telas limpas acessadas via swipe horizontal:
  *   1. Relógio Gigante Condensado + Data e Pílula de Clima
  *   2. Dashboard Inteligente (Saudação, Relógio, Frase, Barra Solar + 4 Cards)
- *   3. Relógio Pastel Sobreposto + Card de Música com Capa
- *   4. Player de Música Fullscreen com Fundo Ambiente
- *   5. Agenda Multi-dias Minimalista
- *   6. Porta-Retratos de Foto
+ *   3. Player de Música Fullscreen com Fundo Ambiente
+ *   4. Agenda Multi-dias Minimalista
+ *   5. Porta-Retratos de Foto
  * - Notificações em Tela Cheia exibindo o conteúdo completo da mensagem ao chegar
  * - Suporte automático ao sensor de orientação (Paisagem / Retrato) + Imersivo + Anti Burn-in OLED
  * - Saída via gesto/botão Voltar ou duplo toque no fundo
@@ -415,7 +413,6 @@ fun PhotoStandByModal(
             initialPage = activeMode.ordinal,
             pageCount = { pages.size }
         )
-        var pastelPaletteIndex by remember { mutableIntStateOf(0) }
 
         // Sincroniza mudança de página via swipe horizontal com a preferência persistida
         LaunchedEffect(pagerState) {
@@ -454,7 +451,7 @@ fun PhotoStandByModal(
                 }
         ) {
             // =================================================================
-            // NAVEGAÇÃO POR SWIPE HORIZONTAL ENTRE AS 6 TELAS DO STANDBY
+            // NAVEGAÇÃO POR SWIPE HORIZONTAL ENTRE AS 5 TELAS DO STANDBY
             // =================================================================
             HorizontalPager(
                 state = pagerState,
@@ -518,21 +515,6 @@ fun PhotoStandByModal(
                             )
                         }
 
-                        StandByViewMode.PASTEL_MUSIC -> {
-                            StandByPastelMusicPage(
-                                isLandscape = isLandscape,
-                                formattedTime = formattedTime,
-                                mediaPlayback = mediaPlayback,
-                                paletteIndex = pastelPaletteIndex,
-                                onChangePaletteIndex = { pastelPaletteIndex = it },
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipNext = onSkipNext,
-                                onSkipPrevious = onSkipPrevious,
-                                onSeekTo = onSeekTo,
-                                onOpenMusicApp = onOpenMusicApp
-                            )
-                        }
-
                         StandByViewMode.FULL_MUSIC -> {
                             StandByFullMusicPage(
                                 isLandscape = isLandscape,
@@ -568,32 +550,6 @@ fun PhotoStandByModal(
                         }
                     }
                 }
-            }
-
-            // =================================================================
-            // INDICADORES DISCRETOS NA BORDA DIREITA (SINCRONIZADOS COM A COR DO RELÓGIO)
-            // =================================================================
-            if (fullscreenNotification == null && !isQuickSettingsOpen && !isNotificationHistoryOpen) {
-                val currentPageMode = pages.getOrNull(pagerState.currentPage) ?: activeMode
-                val dotsColor = when {
-                    currentPageMode == StandByViewMode.PASTEL_MUSIC ->
-                        resolvePastelClockPrimaryColor(pastelPaletteIndex)
-                    activeColorPreset == StandByColorPreset.WHITE ->
-                        Color(0xFFD6C3B3)
-                    else ->
-                        themeColor
-                }
-                StandByEdgeDotsIndicator(
-                    pageCount = pages.size,
-                    currentPage = pagerState.currentPage,
-                    activeColor = dotsColor,
-                    onSelectPage = { target ->
-                        coroutineScope.launch { pagerState.animateScrollToPage(target) }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = safeEnd + 6.dp)
-                )
             }
 
             // =================================================================
@@ -718,53 +674,6 @@ fun PhotoStandByModal(
 
 private fun notificationSignature(item: AppNotificationItem): String =
     "${item.timestamp}|${item.title}|${item.text}"
-
-@Composable
-private fun StandByEdgeDotsIndicator(
-    pageCount: Int,
-    currentPage: Int,
-    activeColor: Color,
-    onSelectPage: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val animatedActiveColor by animateColorAsState(
-        targetValue = activeColor,
-        animationSpec = tween(250),
-        label = "StandByDotsActiveColor"
-    )
-    val animatedInactiveColor by animateColorAsState(
-        targetValue = activeColor.copy(alpha = 0.36f),
-        animationSpec = tween(250),
-        label = "StandByDotsInactiveColor"
-    )
-    Column(
-        modifier = modifier.padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        repeat(pageCount) { idx ->
-            val selected = idx == currentPage
-            val dotSize by animateDpAsState(
-                targetValue = if (selected) 7.dp else 5.5.dp,
-                animationSpec = tween(200),
-                label = "StandByDotSize"
-            )
-            Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .clip(CircleShape)
-                    .background(
-                        if (selected) animatedActiveColor else animatedInactiveColor
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onSelectPage(idx) }
-                    )
-            )
-        }
-    }
-}
 
 /**
  * Exibição de Notificação em Tela Cheia no Modo StandBy.

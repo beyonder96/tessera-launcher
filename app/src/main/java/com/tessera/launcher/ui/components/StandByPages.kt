@@ -2,20 +2,16 @@ package com.tessera.launcher.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.media.AudioManager
 import android.text.format.DateFormat
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -29,6 +25,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +52,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WbSunny
@@ -81,6 +78,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -92,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -106,16 +105,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -126,9 +123,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.tessera.launcher.data.bridge.TesseraCoreBridgeClient
 import com.tessera.launcher.data.helper.CalendarEventInfo
 import com.tessera.launcher.data.service.MediaPlaybackInfo
@@ -138,6 +137,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -154,55 +154,6 @@ private val STANDBY_QUOTES_PT = listOf(
     StandByQuote("Lâmpada para os meus pés é a tua palavra e luz para o meu caminho.", "Salmos 119:105"),
     StandByQuote("A disciplina é a ponte entre metas e realizações.", "Jim Rohn")
 )
-
-@Immutable
-internal data class PastelClockPalette(
-    val h1: Color,
-    val h2: Color,
-    val m1: Color,
-    val m2: Color,
-    val colon: Color
-)
-
-internal val PASTEL_CLOCK_PALETTES = listOf(
-    // Paleta exata do print 3: Rosa pastel, Rosa suave, Amarelo limão pastel, Lilás pastel
-    PastelClockPalette(
-        h1 = Color(0xFFFFD3DD),
-        h2 = Color(0xFFFFC1D1),
-        m1 = Color(0xFFFFF4A4),
-        m2 = Color(0xFFD6C9F2),
-        colon = Color(0xCCEEF0F5)
-    ),
-    // Pôr do sol quente
-    PastelClockPalette(
-        h1 = Color(0xFFFFC6AA),
-        h2 = Color(0xFFFFAD99),
-        m1 = Color(0xFFFFE59D),
-        m2 = Color(0xFFF6D4C2),
-        colon = Color(0xCCF5EEE8)
-    ),
-    // Oceano e menta
-    PastelClockPalette(
-        h1 = Color(0xFFBCE6FF),
-        h2 = Color(0xFFA2DBFA),
-        m1 = Color(0xFFB5F4D8),
-        m2 = Color(0xFFD6CEFF),
-        colon = Color(0xCCEAF5FA)
-    ),
-    // Creme minimalista
-    PastelClockPalette(
-        h1 = Color(0xFFF5ECE3),
-        h2 = Color(0xFFE7DACD),
-        m1 = Color(0xFFD9C8B8),
-        m2 = Color(0xFFCBB8A6),
-        colon = Color(0xCCF0E8E0)
-    )
-)
-
-internal fun resolvePastelClockPrimaryColor(index: Int): Color {
-    val safeIndex = ((index % PASTEL_CLOCK_PALETTES.size) + PASTEL_CLOCK_PALETTES.size) % PASTEL_CLOCK_PALETTES.size
-    return PASTEL_CLOCK_PALETTES[safeIndex].h1
-}
 
 @Composable
 internal fun Modifier.standByVerticalSwipeColorChange(
@@ -720,6 +671,24 @@ internal fun rotatedDashboardCards(offset: Int): List<DashboardCardKind> {
     return List(all.size) { index -> all[(safeOffset + index) % all.size] }
 }
 
+internal fun rotateDashboardCardsForward(currentOrder: List<DashboardCardKind>): List<DashboardCardKind> {
+    if (currentOrder.size <= 1) return currentOrder
+    return currentOrder.drop(1) + currentOrder.first()
+}
+
+internal fun swapDashboardCardWithTop(
+    currentOrder: List<DashboardCardKind>,
+    targetKind: DashboardCardKind
+): List<DashboardCardKind> {
+    val targetIndex = currentOrder.indexOf(targetKind)
+    if (targetIndex <= 0) return currentOrder
+    val mutable = currentOrder.toMutableList()
+    val previousTop = mutable[0]
+    mutable[0] = targetKind
+    mutable[targetIndex] = previousTop
+    return mutable
+}
+
 internal fun nextDashboardCardIndex(
     currentIndex: Int,
     count: Int = DashboardCardKind.entries.size
@@ -738,9 +707,18 @@ internal fun dashboardCardPortraitHeightDp(expansionProgress: Float): Float {
     return 60f + 114f * clamped
 }
 
+private enum class DashboardCardSwapRole {
+    STEADY,
+    PROMOTING,
+    DEMOTING,
+    SHIFTING
+}
+
 private const val STANDBY_CARD_HOLD_MS = 6_500L
-private const val STANDBY_CARD_EXPAND_DURATION_MS = 1_200
-private val StandByCardSmoothEasing = CubicBezierEasing(0.35f, 0.0f, 0.20f, 1.0f)
+private const val STANDBY_CARD_EXPAND_DURATION_MS = 860
+private const val STANDBY_CARD_SWAP_ARC_IN_MS = 240
+private const val STANDBY_CARD_SWAP_ARC_OUT_MS = 620
+private val StandByCardSmoothEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 // ============================================================================
 // TELA 2: DASHBOARD INTELIGENTE (SAUDAÇÃO, RELÓGIO, FRASE, LUZ SOLAR + 4 CARDS)
@@ -768,13 +746,14 @@ internal fun StandByDashboardPage(
     isActive: Boolean = true
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
 
-    var expandedCardIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(isActive, expandedCardIndex) {
+    var cardOrder by remember { mutableStateOf(DashboardCardKind.entries.toList()) }
+    LaunchedEffect(isActive, cardOrder) {
         if (!isActive) return@LaunchedEffect
         delay(STANDBY_CARD_HOLD_MS)
-        expandedCardIndex = nextDashboardCardIndex(expandedCardIndex)
+        cardOrder = rotateDashboardCardsForward(cardOrder)
     }
 
     val nowCal = remember(formattedTime) { Calendar.getInstance() }
@@ -1038,572 +1017,696 @@ internal fun StandByDashboardPage(
             }
         }
 
-        val cards = DashboardCardKind.entries
-        val safeExpandedIndex = ((expandedCardIndex % cards.size) + cards.size) % cards.size
+        val swapCardToTop: (DashboardCardKind) -> Unit = { targetKind ->
+            if (cardOrder.firstOrNull() != targetKind) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                cardOrder = swapDashboardCardWithTop(cardOrder, targetKind)
+            }
+        }
 
-        Column(
-            modifier = mod,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            cards.forEachIndexed { slotIndex, kind ->
-                val isExpanded = slotIndex == safeExpandedIndex
-                val expansionProgress by animateFloatAsState(
-                    targetValue = if (isExpanded) 1f else 0f,
-                    animationSpec = tween(
-                        durationMillis = STANDBY_CARD_EXPAND_DURATION_MS,
-                        easing = StandByCardSmoothEasing
-                    ),
-                    label = "StandByCardExpansion_$slotIndex"
-                )
+        val gapDp = 8.dp
+        val portraitTopHeightDp = dashboardCardPortraitHeightDp(1f).dp
+        val portraitCompactHeightDp = dashboardCardPortraitHeightDp(0f).dp
+        val portraitTotalHeightDp = portraitTopHeightDp + portraitCompactHeightDp * 3 + gapDp * 3
+        val containerModifier = if (isLandscape) mod else mod.height(portraitTotalHeightDp)
 
-                val slotModifier = if (isLandscape) {
-                    Modifier
-                        .weight(dashboardCardWeight(expansionProgress))
-                        .fillMaxWidth()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .height(dashboardCardPortraitHeightDp(expansionProgress).dp)
-                }
+        BoxWithConstraints(modifier = containerModifier) {
+            val availableLandscapeHeightDp = (maxHeight - gapDp * 3).coerceAtLeast(180.dp)
+            val totalWeight = dashboardCardWeight(1f) + dashboardCardWeight(0f) * 3f
+            val topSlotHeightDp = if (isLandscape) {
+                availableLandscapeHeightDp * (dashboardCardWeight(1f) / totalWeight)
+            } else {
+                portraitTopHeightDp
+            }
+            val compactSlotHeightDp = if (isLandscape) {
+                availableLandscapeHeightDp * (dashboardCardWeight(0f) / totalWeight)
+            } else {
+                portraitCompactHeightDp
+            }
 
-                when (kind) {
-                    DashboardCardKind.WEATHER -> {
-                        val highlight = Color(0xFF7DD3FC)
-                        ExpandableDashboardCard(
-                            modifier = slotModifier,
-                            isExpanded = isExpanded,
-                            expansionProgress = expansionProgress,
-                            highlightColor = highlight,
-                            onClick = {
-                                if (!isExpanded) {
-                                    expandedCardIndex = slotIndex
-                                }
-                            },
-                            leading = { badgeSize, iconSize ->
-                                DashboardCircleIconBadge(
-                                    icon = resolveWeatherIcon(weatherCondition),
-                                    size = badgeSize,
-                                    iconSize = iconSize,
-                                    background = lerp(Color(0xFF232727), Color(0xFF1E3240), expansionProgress),
-                                    tint = lerp(Color(0xFFA3A8A8), Color(0xFF9BE0FF), expansionProgress)
+            DashboardCardKind.entries.forEach { kind ->
+                key(kind) {
+                    val slotIndex = cardOrder.indexOf(kind).coerceAtLeast(0)
+                    val isExpanded = slotIndex == 0
+
+                    var lastSlot by remember { mutableIntStateOf(slotIndex) }
+                    var swapRole by remember { mutableStateOf(DashboardCardSwapRole.STEADY) }
+                    val flightArc = remember { Animatable(0f) }
+
+                    LaunchedEffect(slotIndex) {
+                        if (slotIndex != lastSlot) {
+                            swapRole = when {
+                                slotIndex == 0 -> DashboardCardSwapRole.PROMOTING
+                                lastSlot == 0 -> DashboardCardSwapRole.DEMOTING
+                                else -> DashboardCardSwapRole.SHIFTING
+                            }
+                            lastSlot = slotIndex
+                            flightArc.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = STANDBY_CARD_SWAP_ARC_IN_MS,
+                                    easing = FastOutSlowInEasing
                                 )
-                            },
-                            title = cleanTemp,
-                            subtitle = cleanCond,
-                            trailing = {
-                                if (cleanCity != null && expansionProgress > 0.15f) {
-                                    val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                                    Row(
-                                        modifier = Modifier
-                                            .graphicsLayer { alpha = pillAlpha }
-                                            .clip(CircleShape)
-                                            .background(highlight.copy(alpha = 0.14f))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color(0xFF9BE0FF),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = cleanCity,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFFD9F2FF),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            },
-                            expandedDetail = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    DashboardDetailMetricChip(
-                                        modifier = Modifier.weight(1f),
-                                        label = "Sensação",
-                                        value = cleanApparent,
-                                        accentColor = Color(0xFF9BE0FF)
-                                    )
-                                    DashboardDetailMetricChip(
-                                        modifier = Modifier.weight(1f),
-                                        label = "Umidade",
-                                        value = cleanHumidity,
-                                        accentColor = Color(0xFF9BE0FF)
-                                    )
-                                    DashboardDetailMetricChip(
-                                        modifier = Modifier.weight(1f),
-                                        label = "Período",
-                                        value = if (isDaytime) "Dia" else "Noite",
-                                        accentColor = Color(0xFF9BE0FF)
-                                    )
-                                }
-                            }
-                        )
-                    }
-
-                    DashboardCardKind.EVENT -> {
-                        val highlight = Color(0xFF9EB7F2)
-                        ExpandableDashboardCard(
-                            modifier = slotModifier,
-                            isExpanded = isExpanded,
-                            expansionProgress = expansionProgress,
-                            highlightColor = highlight,
-                            onClick = {
-                                if (!isExpanded) {
-                                    expandedCardIndex = slotIndex
-                                } else {
-                                    onOpenCalendarApp()
-                                }
-                            },
-                            leading = { badgeSize, iconSize ->
-                                DashboardCircleIconBadge(
-                                    icon = Icons.Outlined.CalendarToday,
-                                    size = badgeSize,
-                                    iconSize = iconSize,
-                                    background = lerp(Color(0xFF212836), Color(0xFF25324D), expansionProgress),
-                                    tint = Color(0xFF9EB7F2)
+                            )
+                            flightArc.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(
+                                    durationMillis = STANDBY_CARD_SWAP_ARC_OUT_MS,
+                                    easing = StandByCardSmoothEasing
                                 )
-                            },
-                            title = eventTitle,
-                            subtitle = eventSub,
-                            trailing = {
-                                if (expansionProgress > 0.15f) {
-                                    val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                                    Box(
-                                        modifier = Modifier
-                                            .graphicsLayer { alpha = pillAlpha }
-                                            .clip(CircleShape)
-                                            .background(highlight.copy(alpha = 0.16f))
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = onOpenCalendarApp
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Agenda",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFFD5E2FF)
-                                        )
-                                    }
-                                }
-                            },
-                            expandedDetail = {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Schedule,
-                                            contentDescription = null,
-                                            tint = Color(0xFF9EB7F2),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = eventDetailLine,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFFE0E8FA),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.05f))
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (followingEvent != null) Color(0xFF7CA844) else Color(0xFF6B7280)
-                                                )
-                                        )
-                                        Text(
-                                            text = if (followingEvent != null) {
-                                                "Depois: ${followingEvent.title} • ${formatDashboardEventSubtitle(followingEvent)}"
-                                            } else if (nextEvent != null) {
-                                                "Sem outros compromissos na sequência"
-                                            } else {
-                                                "Toque para abrir seus eventos no calendário"
-                                            },
-                                            fontSize = 11.5.sp,
-                                            color = Color(0xFFB5BDCF),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        )
+                            )
+                            swapRole = DashboardCardSwapRole.STEADY
+                        }
                     }
 
-                    DashboardCardKind.MEDIA -> {
-                        val highlight = Color(0xFFC8BEFF)
-                        ExpandableDashboardCard(
-                            modifier = slotModifier,
-                            isExpanded = isExpanded,
-                            expansionProgress = expansionProgress,
-                            highlightColor = highlight,
-                            onClick = {
-                                if (!isExpanded) {
-                                    expandedCardIndex = slotIndex
-                                } else {
-                                    onOpenMusicApp()
-                                }
-                            },
-                            leading = { badgeSize, iconSize ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(badgeSize)
-                                        .clip(CircleShape)
-                                        .background(lerp(Color(0xFF232727), Color(0xFF2D2548), expansionProgress)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (albumBitmap != null) {
-                                        Image(
-                                            bitmap = albumBitmap,
-                                            contentDescription = "Capa do álbum",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MusicNote,
-                                            contentDescription = null,
-                                            tint = lerp(Color(0xFFA8B0B2), Color(0xFFD5CEFF), expansionProgress),
-                                            modifier = Modifier.size(iconSize)
-                                        )
-                                    }
-                                }
-                            },
-                            title = if (hasMusic) mediaPlayback.title else "Sem mídia ativa",
-                            subtitle = if (hasMusic) {
-                                if (isExpanded && mediaPlayback.appDisplayName.isNotBlank()) {
-                                    "${mediaPlayback.artist.ifBlank { "Artista desconhecido" }} • ${mediaPlayback.appDisplayName}"
-                                } else {
-                                    mediaPlayback.artist.ifBlank { mediaPlayback.appDisplayName }
-                                }
-                            } else {
-                                "Toque para abrir o player"
-                            },
-                            trailing = {
-                                val compactButtonAlpha = (1f - expansionProgress * 1.6f).coerceIn(0f, 1f)
-                                val statusPillAlpha = ((expansionProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                                Box(contentAlignment = Alignment.CenterEnd) {
-                                    if (compactButtonAlpha > 0.02f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .graphicsLayer { alpha = compactButtonAlpha }
-                                                .clip(CircleShape)
-                                                .clickable(
-                                                    enabled = compactButtonAlpha > 0.3f,
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = if (hasMusic) onTogglePlayPause else onOpenMusicApp
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (mediaPlayback?.isPlaying == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = "Play/Pause",
-                                                tint = Color(0xFFDCE5E8),
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    }
-                                    if (statusPillAlpha > 0.02f && hasMusic) {
-                                        Box(
-                                            modifier = Modifier
-                                                .graphicsLayer { alpha = statusPillAlpha }
-                                                .clip(CircleShape)
-                                                .background(highlight.copy(alpha = 0.16f))
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = if (mediaPlayback.isPlaying) "TOCANDO" else "PAUSADO",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 0.8.sp,
-                                                color = Color(0xFFE4DEFF)
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            expandedDetail = {
-                                if (hasMusic) {
-                                    val durationMs = mediaPlayback.durationMs.coerceAtLeast(0L)
-                                    val clampedPos = if (durationMs > 0L) calculatedMusicPos.coerceIn(0L, durationMs) else 0L
-                                    val progressFrac = if (durationMs > 0L) (clampedPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                    val remainingMs = (durationMs - clampedPos).coerceAtLeast(0L)
-
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(4.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.14f))
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(progressFrac)
-                                                        .fillMaxHeight()
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFFD5CEFF))
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    text = formatStandByDurationMs(clampedPos),
-                                                    fontSize = 10.5.sp,
-                                                    color = Color(0xFFB7B2CC)
-                                                )
-                                                Text(
-                                                    text = if (durationMs > 0L) "-${formatStandByDurationMs(remainingMs)}" else "--:--",
-                                                    fontSize = 10.5.sp,
-                                                    color = Color(0xFFB7B2CC)
-                                                )
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                        onClick = onSkipPrevious
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.FastRewind,
-                                                    contentDescription = "Faixa anterior",
-                                                    tint = Color(0xFFE6E0FF),
-                                                    modifier = Modifier.size(22.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(22.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFFC8BEFF).copy(alpha = 0.24f))
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                        onClick = onTogglePlayPause
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (mediaPlayback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                    contentDescription = "Play/Pause",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(22.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(22.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                        onClick = onSkipNext
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.FastForward,
-                                                    contentDescription = "Próxima faixa",
-                                                    tint = Color(0xFFE6E0FF),
-                                                    modifier = Modifier.size(22.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.05f))
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Nenhuma reprodução em andamento",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFFBDB6D6)
-                                        )
-                                        Text(
-                                            text = "Abrir player",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFFD5CEFF)
-                                        )
-                                    }
-                                }
-                            }
-                        )
+                    val targetTopDp = if (slotIndex == 0) {
+                        0.dp
+                    } else {
+                        topSlotHeightDp + gapDp + (compactSlotHeightDp + gapDp) * (slotIndex - 1)
                     }
+                    val targetHeightDp = if (isExpanded) topSlotHeightDp else compactSlotHeightDp
 
-                    DashboardCardKind.BATTERY -> {
-                        val batteryHighlight = when {
+                    val animatedTopDp by animateDpAsState(
+                        targetValue = targetTopDp,
+                        animationSpec = spring(
+                            dampingRatio = 0.84f,
+                            stiffness = 215f
+                        ),
+                        label = "StandByCardTop_$kind"
+                    )
+                    val animatedHeightDp by animateDpAsState(
+                        targetValue = targetHeightDp,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 225f
+                        ),
+                        label = "StandByCardHeight_$kind"
+                    )
+                    val expansionProgress by animateFloatAsState(
+                        targetValue = if (isExpanded) 1f else 0f,
+                        animationSpec = tween(
+                            durationMillis = if (isExpanded) STANDBY_CARD_EXPAND_DURATION_MS else 540,
+                            delayMillis = if (isExpanded) 70 else 0,
+                            easing = StandByCardSmoothEasing
+                        ),
+                        label = "StandByCardExpansion_$kind"
+                    )
+
+                    val cardHighlightColor = when (kind) {
+                        DashboardCardKind.WEATHER -> Color(0xFF7DD3FC)
+                        DashboardCardKind.EVENT -> Color(0xFF9EB7F2)
+                        DashboardCardKind.MEDIA -> Color(0xFFC8BEFF)
+                        DashboardCardKind.BATTERY -> when {
                             isCharging -> Color(0xFF34D399)
                             clampedBattery <= 20 -> Color(0xFFF59E0B)
                             else -> Color(0xFFA5B4FC)
                         }
-                        val batteryStatusLabel = when {
-                            isCharging && clampedBattery >= 99 -> "COMPLETA"
-                            isCharging -> "CARREGANDO"
-                            clampedBattery <= 20 -> "BAIXA"
-                            else -> "ESTÁVEL"
-                        }
-                        val batteryStateSummary = when {
-                            isCharging && clampedBattery >= 99 -> "Carga máxima"
-                            isCharging -> "Recebendo carga"
-                            clampedBattery <= 20 -> "Economia sugerida"
-                            else -> "Uso normal"
+                    }
+
+                    val arc = flightArc.value
+                    val cardZIndex = when {
+                        isExpanded -> 10f
+                        swapRole == DashboardCardSwapRole.DEMOTING -> 1f
+                        else -> 4f - slotIndex * 0.2f
+                    }
+                    val flightScale = when (swapRole) {
+                        DashboardCardSwapRole.PROMOTING -> 1f + 0.036f * arc
+                        DashboardCardSwapRole.DEMOTING -> 1f - 0.055f * arc
+                        DashboardCardSwapRole.SHIFTING -> 1f - 0.016f * arc
+                        DashboardCardSwapRole.STEADY -> 1f
+                    }
+                    val flightRotationX = when (swapRole) {
+                        DashboardCardSwapRole.PROMOTING -> -4.5f * arc
+                        DashboardCardSwapRole.DEMOTING -> 3.5f * arc
+                        else -> 0f
+                    }
+                    val flightAlpha = when (swapRole) {
+                        DashboardCardSwapRole.DEMOTING -> 1f - 0.22f * arc
+                        else -> 1f
+                    }
+                    val flightElevationDp = when (swapRole) {
+                        DashboardCardSwapRole.PROMOTING -> lerp(8.dp, 22.dp, arc)
+                        DashboardCardSwapRole.STEADY -> if (isExpanded) 8.dp else 0.dp
+                        else -> 0.dp
+                    }
+                    val cardCornerRadius = lerp(20.dp, 26.dp, expansionProgress.coerceIn(0f, 1f))
+
+                    val slotModifier = Modifier
+                        .zIndex(cardZIndex)
+                        .offset { IntOffset(0, animatedTopDp.roundToPx()) }
+                        .fillMaxWidth()
+                        .height(animatedHeightDp)
+                        .graphicsLayer {
+                            scaleX = flightScale
+                            scaleY = flightScale
+                            rotationX = flightRotationX
+                            alpha = flightAlpha
+                            cameraDistance = 18f * density
+                            shadowElevation = flightElevationDp.toPx()
+                            shape = RoundedCornerShape(cardCornerRadius)
+                            ambientShadowColor = cardHighlightColor.copy(alpha = 0.45f)
+                            spotShadowColor = cardHighlightColor.copy(alpha = 0.55f)
                         }
 
-                        ExpandableDashboardCard(
-                            modifier = slotModifier,
-                            isExpanded = isExpanded,
-                            expansionProgress = expansionProgress,
-                            highlightColor = batteryHighlight,
-                            onClick = {
-                                if (!isExpanded) {
-                                    expandedCardIndex = slotIndex
-                                }
-                            },
-                            leading = { badgeSize, iconSize ->
-                                DashboardCircleIconBadge(
-                                    icon = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                                    size = badgeSize,
-                                    iconSize = iconSize,
-                                    background = if (isCharging) {
-                                        lerp(Color(0xFF232727), Color(0xFF1D3B32), expansionProgress)
-                                    } else {
-                                        lerp(Color(0xFF232727), Color(0xFF25293D), expansionProgress)
-                                    },
-                                    tint = if (isCharging) {
-                                        Color(0xFF8BE2BC)
-                                    } else if (clampedBattery <= 20) {
-                                        Color(0xFFFCD34D)
-                                    } else {
-                                        Color(0xFFDCE5E8)
+                    when (kind) {
+                        DashboardCardKind.WEATHER -> {
+                            val highlight = cardHighlightColor
+                            ExpandableDashboardCard(
+                                modifier = slotModifier,
+                                isExpanded = isExpanded,
+                                expansionProgress = expansionProgress,
+                                flightArc = if (swapRole == DashboardCardSwapRole.PROMOTING) arc else 0f,
+                                highlightColor = highlight,
+                                onClick = {
+                                    if (!isExpanded) {
+                                        swapCardToTop(kind)
                                     }
-                                )
-                            },
-                            title = "$clampedBattery%",
-                            subtitle = if (isCharging) "Carregando" else "Na bateria",
-                            trailing = {
-                                if (expansionProgress > 0.15f) {
-                                    val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                                    Box(
-                                        modifier = Modifier
-                                            .graphicsLayer { alpha = pillAlpha }
-                                            .clip(CircleShape)
-                                            .background(batteryHighlight.copy(alpha = 0.16f))
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = batteryStatusLabel,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp,
-                                            color = batteryHighlight
-                                        )
-                                    }
-                                }
-                            },
-                            expandedDetail = {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.10f))
-                                    ) {
-                                        Box(
+                                },
+                                leading = { badgeSize, iconSize ->
+                                    DashboardCircleIconBadge(
+                                        icon = resolveWeatherIcon(weatherCondition),
+                                        size = badgeSize,
+                                        iconSize = iconSize,
+                                        background = lerp(Color(0xFF232727), Color(0xFF1E3240), expansionProgress),
+                                        tint = lerp(Color(0xFFA3A8A8), Color(0xFF9BE0FF), expansionProgress)
+                                    )
+                                },
+                                title = cleanTemp,
+                                subtitle = cleanCond,
+                                trailing = {
+                                    if (cleanCity != null && expansionProgress > 0.15f) {
+                                        val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                                        Row(
                                             modifier = Modifier
-                                                .fillMaxWidth((clampedBattery / 100f).coerceIn(0.03f, 1f))
-                                                .fillMaxHeight()
+                                                .graphicsLayer { alpha = pillAlpha }
                                                 .clip(CircleShape)
-                                                .background(
-                                                    Brush.horizontalGradient(
-                                                        colors = listOf(
-                                                            batteryHighlight.copy(alpha = 0.78f),
-                                                            batteryHighlight
-                                                        )
-                                                    )
-                                                )
-                                        )
+                                                .background(highlight.copy(alpha = 0.14f))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocationOn,
+                                                contentDescription = null,
+                                                tint = Color(0xFF9BE0FF),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = cleanCity,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFD9F2FF),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-
+                                },
+                                expandedDetail = {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         DashboardDetailMetricChip(
                                             modifier = Modifier.weight(1f),
-                                            label = "Fonte",
-                                            value = if (isCharging) "Conectado" else "Bateria",
-                                            accentColor = batteryHighlight
+                                            label = "Sensação",
+                                            value = cleanApparent,
+                                            accentColor = Color(0xFF9BE0FF)
                                         )
                                         DashboardDetailMetricChip(
                                             modifier = Modifier.weight(1f),
-                                            label = "Estado",
-                                            value = batteryStateSummary,
-                                            accentColor = batteryHighlight
+                                            label = "Umidade",
+                                            value = cleanHumidity,
+                                            accentColor = Color(0xFF9BE0FF)
+                                        )
+                                        DashboardDetailMetricChip(
+                                            modifier = Modifier.weight(1f),
+                                            label = "Período",
+                                            value = if (isDaytime) "Dia" else "Noite",
+                                            accentColor = Color(0xFF9BE0FF)
                                         )
                                     }
                                 }
+                            )
+                        }
+
+                        DashboardCardKind.EVENT -> {
+                            val highlight = cardHighlightColor
+                            ExpandableDashboardCard(
+                                modifier = slotModifier,
+                                isExpanded = isExpanded,
+                                expansionProgress = expansionProgress,
+                                flightArc = if (swapRole == DashboardCardSwapRole.PROMOTING) arc else 0f,
+                                highlightColor = highlight,
+                                onClick = {
+                                    if (!isExpanded) {
+                                        swapCardToTop(kind)
+                                    } else {
+                                        onOpenCalendarApp()
+                                    }
+                                },
+                                leading = { badgeSize, iconSize ->
+                                    DashboardCircleIconBadge(
+                                        icon = Icons.Outlined.CalendarToday,
+                                        size = badgeSize,
+                                        iconSize = iconSize,
+                                        background = lerp(Color(0xFF212836), Color(0xFF25324D), expansionProgress),
+                                        tint = Color(0xFF9EB7F2)
+                                    )
+                                },
+                                title = eventTitle,
+                                subtitle = eventSub,
+                                trailing = {
+                                    if (expansionProgress > 0.15f) {
+                                        val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                                        Box(
+                                            modifier = Modifier
+                                                .graphicsLayer { alpha = pillAlpha }
+                                                .clip(CircleShape)
+                                                .background(highlight.copy(alpha = 0.16f))
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = onOpenCalendarApp
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Agenda",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFD5E2FF)
+                                            )
+                                        }
+                                    }
+                                },
+                                expandedDetail = {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Schedule,
+                                                contentDescription = null,
+                                                tint = Color(0xFF9EB7F2),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = eventDetailLine,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFFE0E8FA),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.05f))
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (followingEvent != null) Color(0xFF7CA844) else Color(0xFF6B7280)
+                                                    )
+                                            )
+                                            Text(
+                                                text = if (followingEvent != null) {
+                                                    "Depois: ${followingEvent.title} • ${formatDashboardEventSubtitle(followingEvent)}"
+                                                } else if (nextEvent != null) {
+                                                    "Sem outros compromissos na sequência"
+                                                } else {
+                                                    "Toque para abrir seus eventos no calendário"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = Color(0xFFB5BDCF),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        DashboardCardKind.MEDIA -> {
+                            val highlight = cardHighlightColor
+                            ExpandableDashboardCard(
+                                modifier = slotModifier,
+                                isExpanded = isExpanded,
+                                expansionProgress = expansionProgress,
+                                flightArc = if (swapRole == DashboardCardSwapRole.PROMOTING) arc else 0f,
+                                highlightColor = highlight,
+                                onClick = {
+                                    if (!isExpanded) {
+                                        swapCardToTop(kind)
+                                    } else {
+                                        onOpenMusicApp()
+                                    }
+                                },
+                                leading = { badgeSize, iconSize ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(badgeSize)
+                                            .clip(CircleShape)
+                                            .background(lerp(Color(0xFF232727), Color(0xFF2D2548), expansionProgress)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (albumBitmap != null) {
+                                            Image(
+                                                bitmap = albumBitmap,
+                                                contentDescription = "Capa do álbum",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = lerp(Color(0xFFA8B0B2), Color(0xFFD5CEFF), expansionProgress),
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                    }
+                                },
+                                title = if (hasMusic) mediaPlayback.title else "Sem mídia ativa",
+                                subtitle = if (hasMusic) {
+                                    if (isExpanded && mediaPlayback.appDisplayName.isNotBlank()) {
+                                        "${mediaPlayback.artist.ifBlank { "Artista desconhecido" }} • ${mediaPlayback.appDisplayName}"
+                                    } else {
+                                        mediaPlayback.artist.ifBlank { mediaPlayback.appDisplayName }
+                                    }
+                                } else {
+                                    "Toque para abrir o player"
+                                },
+                                trailing = {
+                                    val compactButtonAlpha = (1f - expansionProgress * 1.6f).coerceIn(0f, 1f)
+                                    val statusPillAlpha = ((expansionProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                                    Box(contentAlignment = Alignment.CenterEnd) {
+                                        if (compactButtonAlpha > 0.02f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .graphicsLayer { alpha = compactButtonAlpha }
+                                                    .clip(CircleShape)
+                                                    .clickable(
+                                                        enabled = compactButtonAlpha > 0.3f,
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = if (hasMusic) onTogglePlayPause else onOpenMusicApp
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (mediaPlayback?.isPlaying == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play/Pause",
+                                                    tint = Color(0xFFDCE5E8),
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                        if (statusPillAlpha > 0.02f && hasMusic) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .graphicsLayer { alpha = statusPillAlpha }
+                                                    .clip(CircleShape)
+                                                    .background(highlight.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (mediaPlayback.isPlaying) "TOCANDO" else "PAUSADO",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.8.sp,
+                                                    color = Color(0xFFE4DEFF)
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                expandedDetail = {
+                                    if (hasMusic) {
+                                        val durationMs = mediaPlayback.durationMs.coerceAtLeast(0L)
+                                        val clampedPos = if (durationMs > 0L) calculatedMusicPos.coerceIn(0L, durationMs) else 0L
+                                        val progressFrac = if (durationMs > 0L) (clampedPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                        val remainingMs = (durationMs - clampedPos).coerceAtLeast(0L)
+
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.14f))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(progressFrac)
+                                                            .fillMaxHeight()
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFD5CEFF))
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = formatStandByDurationMs(clampedPos),
+                                                        fontSize = 10.5.sp,
+                                                        color = Color(0xFFB7B2CC)
+                                                    )
+                                                    Text(
+                                                        text = if (durationMs > 0L) "-${formatStandByDurationMs(remainingMs)}" else "--:--",
+                                                        fontSize = 10.5.sp,
+                                                        color = Color(0xFFB7B2CC)
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                            onClick = onSkipPrevious
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.FastRewind,
+                                                        contentDescription = "Faixa anterior",
+                                                        tint = Color(0xFFE6E0FF),
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(22.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFC8BEFF).copy(alpha = 0.24f))
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                            onClick = onTogglePlayPause
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (mediaPlayback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                        contentDescription = "Play/Pause",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(22.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                            onClick = onSkipNext
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.FastForward,
+                                                        contentDescription = "Próxima faixa",
+                                                        tint = Color(0xFFE6E0FF),
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.05f))
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Nenhuma reprodução em andamento",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFFBDB6D6)
+                                            )
+                                            Text(
+                                                text = "Abrir player",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFD5CEFF)
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        DashboardCardKind.BATTERY -> {
+                            val batteryHighlight = cardHighlightColor
+                            val batteryStatusLabel = when {
+                                isCharging && clampedBattery >= 99 -> "COMPLETA"
+                                isCharging -> "CARREGANDO"
+                                clampedBattery <= 20 -> "BAIXA"
+                                else -> "ESTÁVEL"
                             }
-                        )
+                            val batteryStateSummary = when {
+                                isCharging && clampedBattery >= 99 -> "Carga máxima"
+                                isCharging -> "Recebendo carga"
+                                clampedBattery <= 20 -> "Economia sugerida"
+                                else -> "Uso normal"
+                            }
+
+                            ExpandableDashboardCard(
+                                modifier = slotModifier,
+                                isExpanded = isExpanded,
+                                expansionProgress = expansionProgress,
+                                flightArc = if (swapRole == DashboardCardSwapRole.PROMOTING) arc else 0f,
+                                highlightColor = batteryHighlight,
+                                onClick = {
+                                    if (!isExpanded) {
+                                        swapCardToTop(kind)
+                                    }
+                                },
+                                leading = { badgeSize, iconSize ->
+                                    DashboardCircleIconBadge(
+                                        icon = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                        size = badgeSize,
+                                        iconSize = iconSize,
+                                        background = if (isCharging) {
+                                            lerp(Color(0xFF232727), Color(0xFF1D3B32), expansionProgress)
+                                        } else {
+                                            lerp(Color(0xFF232727), Color(0xFF25293D), expansionProgress)
+                                        },
+                                        tint = if (isCharging) {
+                                            Color(0xFF8BE2BC)
+                                        } else if (clampedBattery <= 20) {
+                                            Color(0xFFFCD34D)
+                                        } else {
+                                            Color(0xFFDCE5E8)
+                                        }
+                                    )
+                                },
+                                title = "$clampedBattery%",
+                                subtitle = if (isCharging) "Carregando" else "Na bateria",
+                                trailing = {
+                                    if (expansionProgress > 0.15f) {
+                                        val pillAlpha = ((expansionProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                                        Box(
+                                            modifier = Modifier
+                                                .graphicsLayer { alpha = pillAlpha }
+                                                .clip(CircleShape)
+                                                .background(batteryHighlight.copy(alpha = 0.16f))
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = batteryStatusLabel,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp,
+                                                color = batteryHighlight
+                                            )
+                                        }
+                                    }
+                                },
+                                expandedDetail = {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth((clampedBattery / 100f).coerceIn(0.03f, 1f))
+                                                    .fillMaxHeight()
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        Brush.horizontalGradient(
+                                                            colors = listOf(
+                                                                batteryHighlight.copy(alpha = 0.78f),
+                                                                batteryHighlight
+                                                            )
+                                                        )
+                                                    )
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            DashboardDetailMetricChip(
+                                                modifier = Modifier.weight(1f),
+                                                label = "Fonte",
+                                                value = if (isCharging) "Conectado" else "Bateria",
+                                                accentColor = batteryHighlight
+                                            )
+                                            DashboardDetailMetricChip(
+                                                modifier = Modifier.weight(1f),
+                                                label = "Estado",
+                                                value = batteryStateSummary,
+                                                accentColor = batteryHighlight
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1751,6 +1854,7 @@ private fun ExpandableDashboardCard(
     modifier: Modifier = Modifier,
     isExpanded: Boolean,
     expansionProgress: Float,
+    flightArc: Float = 0f,
     highlightColor: Color,
     onClick: (() -> Unit)? = null,
     leading: @Composable (badgeSize: Dp, iconSize: Dp) -> Unit,
@@ -1769,6 +1873,22 @@ private fun ExpandableDashboardCard(
         Modifier
     }
 
+    val shimmerProgress = remember { Animatable(-0.5f) }
+    var wasExpandedForShimmer by remember { mutableStateOf(isExpanded) }
+    LaunchedEffect(isExpanded) {
+        if (isExpanded && !wasExpandedForShimmer) {
+            shimmerProgress.snapTo(-0.4f)
+            delay(260L)
+            shimmerProgress.animateTo(
+                targetValue = 1.4f,
+                animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
+            )
+        } else if (!isExpanded) {
+            shimmerProgress.snapTo(-0.5f)
+        }
+        wasExpandedForShimmer = isExpanded
+    }
+
     val p = expansionProgress.coerceIn(0f, 1f)
     val cornerRadius = lerp(20.dp, 26.dp, p)
     val shape = RoundedCornerShape(cornerRadius)
@@ -1777,555 +1897,151 @@ private fun ExpandableDashboardCard(
     val highlightedBottomColor = Color(0xFF12141B)
     val topColor = lerp(baseCardColor, highlightedTopColor, p)
     val bottomColor = lerp(baseCardColor, highlightedBottomColor, p)
-    val borderColor = lerp(Color(0xFF252727), highlightColor.copy(alpha = 0.58f), p)
+    val borderStartColor = lerp(Color(0xFF282A2A), highlightColor.copy(alpha = 0.72f), p)
+    val borderEndColor = lerp(Color(0xFF222424), highlightColor.copy(alpha = 0.22f), p)
     val borderWidth = lerp(1.dp, 1.5.dp, p)
 
     val horizontalPadding = lerp(14.dp, 16.dp, p)
-    val verticalPadding = lerp(6.dp, 12.dp, p)
     val badgeSize = lerp(34.dp, 42.dp, p)
     val iconSize = lerp(17.dp, 20.dp, p)
     val titleSizeSp = 15.5f + (20f - 15.5f) * p
     val subtitleSizeSp = 12f + (13f - 12f) * p
     val titleColor = lerp(Color(0xFFEBECEC), Color.White, p)
     val subtitleColor = lerp(Color(0xFF8E9393), Color(0xFFC9CDD6), p)
+    val badgePopScale = 1f + 0.10f * flightArc.coerceIn(0f, 1f)
 
-    Column(
+    Box(
         modifier = modifier
             .clip(shape)
             .background(Brush.linearGradient(colors = listOf(topColor, bottomColor)))
-            .border(BorderStroke(borderWidth, borderColor), shape)
-            .then(clickMod)
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(lerp(11.dp, 13.dp, p))
-        ) {
-            leading(badgeSize, iconSize)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = title,
-                    fontSize = titleSizeSp.sp,
-                    fontWeight = if (p > 0.5f) FontWeight.Bold else FontWeight.SemiBold,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        fontSize = subtitleSizeSp.sp,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            trailing?.invoke()
-        }
-
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = expandVertically(
-                animationSpec = tween(
-                    durationMillis = STANDBY_CARD_EXPAND_DURATION_MS - 60,
-                    easing = StandByCardSmoothEasing
+            .border(
+                BorderStroke(
+                    width = borderWidth,
+                    brush = Brush.linearGradient(colors = listOf(borderStartColor, borderEndColor))
                 ),
-                expandFrom = Alignment.Top
-            ) + fadeIn(
-                animationSpec = tween(
-                    durationMillis = 720,
-                    delayMillis = 220,
-                    easing = FastOutSlowInEasing
-                )
-            ),
-            exit = shrinkVertically(
-                animationSpec = tween(
-                    durationMillis = STANDBY_CARD_EXPAND_DURATION_MS - 60,
-                    easing = StandByCardSmoothEasing
-                ),
-                shrinkTowards = Alignment.Top
-            ) + fadeOut(
-                animationSpec = tween(
-                    durationMillis = 280,
-                    easing = FastOutSlowInEasing
-                )
+                shape = shape
             )
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.08f))
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                expandedDetail()
-            }
-        }
-    }
-}
-
-// ============================================================================
-// TELA 3: RELÓGIO PASTEL SOBREPOSTO + CARD DE MÚSICA COM CAPA AO FUNDO
-// Referência: Screenshot_20261122-000259_StandBy.png
-// ============================================================================
-@Composable
-internal fun StandByPastelMusicPage(
-    isLandscape: Boolean,
-    formattedTime: String,
-    mediaPlayback: MediaPlaybackInfo?,
-    paletteIndex: Int,
-    onChangePaletteIndex: (Int) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipNext: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onOpenMusicApp: () -> Unit
-) {
-    val context = LocalContext.current
-    val paletteCount = PASTEL_CLOCK_PALETTES.size
-    val safePaletteIndex = ((paletteIndex % paletteCount) + paletteCount) % paletteCount
-    val palette = PASTEL_CLOCK_PALETTES[safePaletteIndex]
-    val nextPalette = { onChangePaletteIndex((safePaletteIndex + 1) % paletteCount) }
-    val prevPalette = { onChangePaletteIndex((safePaletteIndex - 1 + paletteCount) % paletteCount) }
-    val verticalSwipeModifier = Modifier.standByVerticalSwipeColorChange(
-        onSwipeUp = nextPalette,
-        onSwipeDown = prevPalette
-    )
-
-    val isMusicActive = mediaPlayback != null && (
-        mediaPlayback.isPlaying || (mediaPlayback.hasActiveSession && mediaPlayback.title.isNotBlank())
-    )
-    var calculatedPos by remember { mutableLongStateOf(mediaPlayback?.getCalculatedPositionMs() ?: 0L) }
-    LaunchedEffect(mediaPlayback, isMusicActive) {
-        while (true) {
-            calculatedPos = mediaPlayback?.getCalculatedPositionMs() ?: 0L
-            if (mediaPlayback?.isPlaying != true) break
-            delay(500L)
-        }
-    }
-
-    val albumBitmap = remember(mediaPlayback?.artwork) {
-        runCatching {
-            mediaPlayback?.artwork?.takeIf { !it.isRecycled }?.asImageBitmap()
-        }.getOrNull()
-    }
-
-    val musicBackdropCard: @Composable (Modifier) -> Unit = { mod ->
-        Box(
-            modifier = mod
-                .clip(RoundedCornerShape(30.dp))
-                .background(Color(0xFF25201D))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenMusicApp
-                )
-        ) {
-            // Capa do álbum preenchendo todo o fundo do card
-            if (albumBitmap != null) {
-                Image(
-                    bitmap = albumBitmap,
-                    contentDescription = "Capa do álbum",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xAA2A2420),
-                                    Color(0x991F1A17),
-                                    Color(0xCC1A1614)
-                                )
-                            )
-                        )
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF3A312B), Color(0xFF211C19), Color(0xFF161311))
-                            )
-                        )
-                )
-            }
-
-            // Badge circular superior direito (ícone de fila + micro-badge)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenMusicApp
+            .then(clickMod)
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            if (p > 0.01f) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            highlightColor.copy(alpha = 0.20f * p),
+                            Color.Transparent
                         ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                        contentDescription = "Abrir fila",
-                        tint = Color(0xFFF3ECE6),
-                        modifier = Modifier.size(20.dp)
+                        center = Offset(size.width * 0.14f, size.height * 0.22f),
+                        radius = size.maxDimension * 0.72f
                     )
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(9.dp)
-                    )
-                }
-            }
-
-            // Conteúdo central de controles de música
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Título e Artista
-                Column(
-                    modifier = Modifier.padding(top = 12.dp, start = 10.dp, end = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = if (isMusicActive) mediaPlayback.title else "Nenhuma mídia ativa",
-                        fontSize = 20.sp,
-                        lineHeight = 25.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF8F0E8),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isMusicActive) mediaPlayback.artist else "Toque para abrir o player",
-                        fontSize = 14.5.sp,
-                        color = Color(0xFFD5CCC5),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Controles Principais << ▶ >>
-                StandByMusicTransportRow(
-                    isPlaying = mediaPlayback?.isPlaying == true,
-                    isMusicActive = isMusicActive,
-                    buttonSize = 42.dp,
-                    playSize = 52.dp,
-                    spacing = 30.dp,
-                    tint = Color(0xFFFFF4EC),
-                    onSkipPrevious = onSkipPrevious,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipNext = onSkipNext,
-                    onOpenMusicApp = onOpenMusicApp
-                )
-
-                // Seekbar + Tempos + Ações Secundárias + Rodapé
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    StandByMusicProgressSection(
-                        positionMs = calculatedPos,
-                        durationMs = mediaPlayback?.durationMs ?: 0L,
-                        barHeight = 6.dp,
-                        onSeekTo = onSeekTo
-                    )
-
-                    StandByMusicSecondaryActionsRow(
-                        iconSize = 21.dp,
-                        spacing = 24.dp,
-                        onActionClick = onOpenMusicApp
-                    )
-
-                    // Rodapé: Volume à esquerda + ^ SPOTIFY ao centro
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = "Volume de mídia",
-                            tint = Color(0xFFC9C0B9),
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .size(21.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { showSystemMediaVolumeUi(context) }
-                                )
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onOpenMusicApp
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = Color(0xFFBDB4AD),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = (mediaPlayback?.appDisplayName?.ifBlank { "PLAYER" } ?: "PLAYER").uppercase(Locale.getDefault()),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 1.sp,
-                                color = Color(0xFFBDB4AD)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (isLandscape) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(verticalSwipeModifier)
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(0.49f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PastelBubbleClock(
-                        formattedTime = formattedTime,
-                        palette = palette,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(172.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = nextPalette
-                            )
-                    )
-                }
-
-                musicBackdropCard(
-                    Modifier
-                        .weight(0.51f)
-                        .fillMaxHeight()
                 )
             }
-
-            // Botão circular discreto de lápis (troca paleta do relógio pastel, igual ao print 3)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(end = 36.dp, bottom = 4.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF232327).copy(alpha = 0.88f))
-                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)), CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = nextPalette
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = "Alternar cores do relógio",
-                    tint = Color(0xFFE8E2DC),
-                    modifier = Modifier.size(18.dp)
+            val shimmerPos = shimmerProgress.value
+            if (shimmerPos in -0.35f..1.35f && size.width > 0f) {
+                val cx = size.width * shimmerPos
+                val span = size.width * 0.42f
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.08f),
+                            highlightColor.copy(alpha = 0.09f),
+                            Color.Transparent
+                        ),
+                        start = Offset(cx - span, 0f),
+                        end = Offset(cx + span, size.height)
+                    )
                 )
             }
         }
-    } else {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(verticalSwipeModifier)
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+                .padding(horizontal = horizontalPadding),
+            verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.height(6.dp))
-            PastelBubbleClock(
-                formattedTime = formattedTime,
-                palette = palette,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = nextPalette
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(lerp(11.dp, 13.dp, p))
+            ) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = badgePopScale
+                        scaleY = badgePopScale
+                    }
+                ) {
+                    leading(badgeSize, iconSize)
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = titleSizeSp.sp,
+                        fontWeight = if (p > 0.5f) FontWeight.Bold else FontWeight.SemiBold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-            )
-            musicBackdropCard(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-        }
-    }
-}
-
-/**
- * Relógio gordinho arredondado e sobreposto (00:02) com paleta pastel e dois-pontos translúcidos,
- * fiel ao print 3.
- */
-@Composable
-private fun PastelBubbleClock(
-    formattedTime: String,
-    palette: PastelClockPalette,
-    modifier: Modifier = Modifier
-) {
-    val digits = remember(formattedTime) {
-        val split = formattedTime.split(":")
-        val hh = (split.getOrNull(0) ?: "00").filter { it.isDigit() }.padStart(2, '0').take(2)
-        val mm = (split.getOrNull(1) ?: "00").filter { it.isDigit() }.padStart(2, '0').take(2)
-        listOf(hh[0].toString(), hh[1].toString(), mm[0].toString(), mm[1].toString())
-    }
-
-    val roundedBoldTypeface = remember {
-        Typeface.create("sans-serif-black", Typeface.BOLD)
-    }
-
-    val shadowPaint = remember(roundedBoldTypeface) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = roundedBoldTypeface
-            style = Paint.Style.FILL_AND_STROKE
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-            textAlign = Paint.Align.CENTER
-        }
-    }
-
-    val digitPaint = remember(roundedBoldTypeface) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = roundedBoldTypeface
-            style = Paint.Style.FILL_AND_STROKE
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-            textAlign = Paint.Align.CENTER
-        }
-    }
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        // Calcula tamanho ideal para 4 dígitos gordinhos levemente sobrepostos
-        val textSizePx = min(w * 0.34f, h * 0.88f)
-        val extraStroke = textSizePx * 0.135f
-        shadowPaint.textSize = textSizePx
-        shadowPaint.strokeWidth = extraStroke
-        digitPaint.textSize = textSizePx
-        digitPaint.strokeWidth = extraStroke
-
-        val fm = digitPaint.fontMetrics
-        val baselineY = h / 2f - (fm.ascent + fm.descent) / 2f
-
-        val step = textSizePx * 0.62f
-        val centerX = w / 2f
-        val colonGap = textSizePx * 0.16f
-
-        val positions = listOf(
-            centerX - step * 1.5f - colonGap,
-            centerX - step * 0.5f - colonGap * 0.55f,
-            centerX + step * 0.5f + colonGap * 0.55f,
-            centerX + step * 1.5f + colonGap
-        )
-        val colors = listOf(palette.h1, palette.h2, palette.m1, palette.m2)
-
-        drawIntoCanvas { canvas ->
-            val native = canvas.nativeCanvas
-
-            // Desenha os dois dígitos das horas (com leve sombra separando sobreposição)
-            for (i in 0..1) {
-                shadowPaint.color = Color.Black.copy(alpha = 0.42f).toArgb()
-                native.drawText(digits[i], positions[i] + textSizePx * 0.03f, baselineY + textSizePx * 0.03f, shadowPaint)
-                digitPaint.color = colors[i].toArgb()
-                native.drawText(digits[i], positions[i], baselineY, digitPaint)
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = subtitleSizeSp.sp,
+                            color = subtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                trailing?.invoke()
             }
 
-            // Desenha os dois dígitos dos minutos (m2 atrás ou levemente sobreposto)
-            for (i in 2..3) {
-                shadowPaint.color = Color.Black.copy(alpha = 0.42f).toArgb()
-                native.drawText(digits[i], positions[i] + textSizePx * 0.03f, baselineY + textSizePx * 0.03f, shadowPaint)
-                digitPaint.color = colors[i].toArgb()
-                native.drawText(digits[i], positions[i], baselineY, digitPaint)
+            if (p > 0.02f) {
+                val detailAlpha = ((p - 0.30f) / 0.58f).coerceIn(0f, 1f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val animatedHeight = (placeable.height * p).roundToInt().coerceIn(0, placeable.height)
+                            layout(placeable.width, animatedHeight) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = detailAlpha
+                            translationY = (1f - detailAlpha) * 10.dp.toPx()
+                        }
+                        .padding(top = 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        highlightColor.copy(alpha = 0.28f),
+                                        Color.White.copy(alpha = 0.08f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    expandedDetail()
+                }
             }
         }
-
-        // Dois pontos translúcidos foscos flutuando exatamente entre hora e minuto (igual ao print 3)
-        val colonR = textSizePx * 0.125f
-        val colonSpread = textSizePx * 0.21f
-        drawCircle(
-            color = palette.colon,
-            radius = colonR,
-            center = Offset(centerX, h / 2f - colonSpread)
-        )
-        drawCircle(
-            color = palette.colon,
-            radius = colonR,
-            center = Offset(centerX, h / 2f + colonSpread)
-        )
     }
 }
 
 // ============================================================================
-// TELA 4: PLAYER DE MÚSICA FULLSCREEN COM FUNDO AMBIENTE
+// TELA 3: PLAYER DE MÚSICA FULLSCREEN COM FUNDO AMBIENTE
 // Referência: Screenshot_20261122-000138_StandBy.png
 // ============================================================================
 @Composable

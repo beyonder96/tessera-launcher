@@ -11,8 +11,9 @@ import com.tessera.launcher.ui.components.StandByViewMode
 import com.tessera.launcher.ui.components.dashboardCardPortraitHeightDp
 import com.tessera.launcher.ui.components.dashboardCardWeight
 import com.tessera.launcher.ui.components.nextDashboardCardIndex
-import com.tessera.launcher.ui.components.resolvePastelClockPrimaryColor
+import com.tessera.launcher.ui.components.rotateDashboardCardsForward
 import com.tessera.launcher.ui.components.rotatedDashboardCards
+import com.tessera.launcher.ui.components.swapDashboardCardWithTop
 import com.tessera.launcher.ui.state.LauncherUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,17 +24,15 @@ class StandByProTest {
 
     @Test
     fun testStandByViewModeResolutionAndOrder() {
-        assertEquals(6, StandByViewMode.entries.size)
+        assertEquals(5, StandByViewMode.entries.size)
         assertEquals(StandByViewMode.CLOCK_TALL, StandByViewMode.entries[0])
         assertEquals(StandByViewMode.DASHBOARD, StandByViewMode.entries[1])
-        assertEquals(StandByViewMode.PASTEL_MUSIC, StandByViewMode.entries[2])
-        assertEquals(StandByViewMode.FULL_MUSIC, StandByViewMode.entries[3])
-        assertEquals(StandByViewMode.AGENDA, StandByViewMode.entries[4])
-        assertEquals(StandByViewMode.PHOTO, StandByViewMode.entries[5])
+        assertEquals(StandByViewMode.FULL_MUSIC, StandByViewMode.entries[2])
+        assertEquals(StandByViewMode.AGENDA, StandByViewMode.entries[3])
+        assertEquals(StandByViewMode.PHOTO, StandByViewMode.entries[4])
 
         assertEquals(StandByViewMode.CLOCK_TALL, StandByViewMode.fromKey("CLOCK_TALL"))
         assertEquals(StandByViewMode.DASHBOARD, StandByViewMode.fromKey("dashboard"))
-        assertEquals(StandByViewMode.PASTEL_MUSIC, StandByViewMode.fromKey("PASTEL_MUSIC"))
         assertEquals(StandByViewMode.FULL_MUSIC, StandByViewMode.fromKey("full_music"))
         assertEquals(StandByViewMode.AGENDA, StandByViewMode.fromKey("AGENDA"))
         assertEquals(StandByViewMode.PHOTO, StandByViewMode.fromKey("photo"))
@@ -42,6 +41,7 @@ class StandByProTest {
         assertEquals(StandByViewMode.DASHBOARD, StandByViewMode.fromKey("DUAL"))
         assertEquals(StandByViewMode.FULL_MUSIC, StandByViewMode.fromKey("music"))
         assertEquals(StandByViewMode.AGENDA, StandByViewMode.fromKey("EVENTS"))
+        assertEquals(StandByViewMode.CLOCK_TALL, StandByViewMode.fromKey("PASTEL_MUSIC"))
         assertEquals(StandByViewMode.CLOCK_TALL, StandByViewMode.fromKey("pomodoro"))
         assertEquals(StandByViewMode.CLOCK_TALL, StandByViewMode.fromKey("UNKNOWN"))
     }
@@ -71,13 +71,6 @@ class StandByProTest {
     }
 
     @Test
-    fun testPastelClockPrimaryColorWrapAround() {
-        assertEquals(Color(0xFFFFD3DD), resolvePastelClockPrimaryColor(0))
-        assertEquals(Color(0xFFF5ECE3), resolvePastelClockPrimaryColor(-1))
-        assertEquals(Color(0xFFFFD3DD), resolvePastelClockPrimaryColor(4))
-    }
-
-    @Test
     fun testDashboardCardsRotationOrder() {
         assertEquals(
             listOf(DashboardCardKind.WEATHER, DashboardCardKind.EVENT, DashboardCardKind.MEDIA, DashboardCardKind.BATTERY),
@@ -96,6 +89,28 @@ class StandByProTest {
             rotatedDashboardCards(3)
         )
         assertEquals(rotatedDashboardCards(0), rotatedDashboardCards(4))
+    }
+
+    @Test
+    fun testDashboardCardSwapWithTopAndForwardRotation() {
+        val initial = DashboardCardKind.entries.toList()
+
+        // Tapping the bottom card (BATTERY) swaps it directly with the top card (WEATHER)
+        val swappedWithBattery = swapDashboardCardWithTop(initial, DashboardCardKind.BATTERY)
+        assertEquals(
+            listOf(DashboardCardKind.BATTERY, DashboardCardKind.EVENT, DashboardCardKind.MEDIA, DashboardCardKind.WEATHER),
+            swappedWithBattery
+        )
+
+        // Tapping the current top card is a no-op
+        assertEquals(swappedWithBattery, swapDashboardCardWithTop(swappedWithBattery, DashboardCardKind.BATTERY))
+
+        // Forward rotation moves the next card (EVENT) to top and old top (BATTERY) to bottom
+        val rotated = rotateDashboardCardsForward(swappedWithBattery)
+        assertEquals(
+            listOf(DashboardCardKind.EVENT, DashboardCardKind.MEDIA, DashboardCardKind.WEATHER, DashboardCardKind.BATTERY),
+            rotated
+        )
     }
 
     @Test

@@ -443,6 +443,7 @@ fun SettingsScreen(
                 if (uiState.appUpdateInfo?.hasUpdate == true) {
                     TesseraLauncherUpdatePill(
                         updateInfo = uiState.appUpdateInfo,
+                        updateState = uiState.appUpdateState,
                         onClick = { viewModel.openAppUpdateDialog() },
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
@@ -1204,11 +1205,24 @@ fun SettingsScreen(
                     SettingsItemRow(
                         icon = Icons.Outlined.SystemUpdate,
                         title = "Verificar Atualizações",
-                        subtitle = if (uiState.appUpdateInfo?.hasUpdate == true)
-                            "Nova versão v${uiState.appUpdateInfo?.remoteVersion} disponível para download!"
-                        else
-                            "Checar novas versões do Launcher no GitHub.",
-                        onClick = { viewModel.checkForLauncherUpdates(force = true, userInitiated = true) },
+                        subtitle = when {
+                            uiState.appUpdateState.stage == com.tessera.launcher.ui.state.AppUpdateStage.DOWNLOADING ->
+                                "Baixando atualização no app..."
+                            uiState.appUpdateState.stage == com.tessera.launcher.ui.state.AppUpdateStage.READY_TO_INSTALL ||
+                                uiState.appUpdateState.stage == com.tessera.launcher.ui.state.AppUpdateStage.PERMISSION_REQUIRED ->
+                                "Atualização v${uiState.appUpdateInfo?.remoteVersion} pronta para instalar!"
+                            uiState.appUpdateInfo?.hasUpdate == true ->
+                                "Nova versão v${uiState.appUpdateInfo?.remoteVersion} disponível para atualizar no app!"
+                            else ->
+                                "Verificar e instalar atualizações diretamente no app."
+                        },
+                        onClick = {
+                            if (uiState.appUpdateInfo?.hasUpdate == true) {
+                                viewModel.openAppUpdateDialog()
+                            } else {
+                                viewModel.checkForLauncherUpdates(force = true, userInitiated = true)
+                            }
+                        },
                         isLight = isLight
                     )
                 }

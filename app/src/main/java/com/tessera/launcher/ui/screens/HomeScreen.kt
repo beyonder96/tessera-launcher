@@ -2169,15 +2169,16 @@ fun HomeScreen(
             )
         }
 
-        // Modal de Atualização do Launcher (GitHub Releases)
+        // Modal de Atualização do Launcher (GitHub Releases — Download & Instalação In-App)
         if (uiState.isAppUpdateDialogOpen && uiState.appUpdateInfo != null) {
             TesseraLauncherUpdateDialog(
                 updateInfo = uiState.appUpdateInfo!!,
+                updateState = uiState.appUpdateState,
                 onDismiss = { viewModel.dismissAppUpdateDialog() },
-                onDownload = {
-                    val url = uiState.appUpdateInfo?.downloadUrl ?: ""
-                    viewModel.downloadAndInstallUpdate(context, url)
-                }
+                onStartUpdate = { viewModel.startInAppUpdate(context) },
+                onCancelDownload = { viewModel.cancelInAppUpdate() },
+                onInstallOrRequestPermission = { viewModel.installOrRequestUpdatePermission(context) },
+                onResumeFromSettings = { viewModel.onResumeAfterInstallPermission(context) }
             )
         }
 
