@@ -11,6 +11,8 @@
  *   - PUBLIC_WORKER_ORIGIN         : Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
  */
 
+import { renderLandingPage } from "./landing.js";
+
 const MP_STATEMENT_DESCRIPTOR = "TESSERAAPP";
 const MP_ITEM_CATEGORY_ID = "services";
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -931,6 +933,21 @@ export default {
     }
 
     const url = new URL(request.url);
+
+    if ((request.method === "GET" || request.method === "HEAD") && (url.pathname === "/" || url.pathname === "/index.html")) {
+      return new Response(request.method === "HEAD" ? null : renderLandingPage(PLANS), {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "strict-origin-when-cross-origin"
+        }
+      });
+    }
+
+    if (request.method === "GET" && url.pathname === "/favicon.ico") {
+      return new Response(null, { status: 204 });
+    }
 
     if (request.method === "GET" && url.pathname === "/api/plans") {
       return jsonResponse({ plans: Object.values(PLANS) });
