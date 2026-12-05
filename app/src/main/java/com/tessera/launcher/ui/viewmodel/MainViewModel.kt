@@ -44,6 +44,7 @@ import com.tessera.launcher.data.helper.PaymentServiceClient
 import com.tessera.launcher.ui.viewmodel.delegates.GestureFallbackResolver
 import com.tessera.launcher.ui.components.MathEvaluator
 import com.tessera.launcher.ui.components.NoteTask
+import com.tessera.launcher.ui.components.clock.HomeClockCatalog
 import com.tessera.launcher.ui.state.AppFolder
 import com.tessera.launcher.ui.state.AppUpdateProgressState
 import com.tessera.launcher.ui.state.AppUpdateStage
@@ -2086,8 +2087,17 @@ class MainViewModel(
     }
 
     fun setHomeClockStyle(style: String) {
-        preferences.setHomeClockStyle(style)
-        _uiState.update { it.copy(homeClockStyle = style) }
+        val normalized = HomeClockCatalog.normalize(style)
+        val option = HomeClockCatalog.find(normalized)
+        val apply = {
+            preferences.setHomeClockStyle(normalized)
+            _uiState.update { it.copy(homeClockStyle = normalized) }
+        }
+        if (option?.isPro == true) {
+            requirePro("Relógio ${option.title}", apply)
+        } else {
+            apply()
+        }
     }
 
     fun setAccentColor(accentColor: String) {

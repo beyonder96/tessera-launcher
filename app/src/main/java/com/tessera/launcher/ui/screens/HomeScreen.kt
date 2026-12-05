@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +143,8 @@ import com.tessera.launcher.ui.components.AppListItem
 import com.tessera.launcher.ui.components.AppListSkeleton
 import com.tessera.launcher.ui.components.CalculatorCard
 import com.tessera.launcher.ui.components.EditorialClockWidget
+import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.clock.HomeClockPreviewOverlay
 import com.tessera.launcher.ui.components.FolderSearchCard
 import com.tessera.launcher.ui.components.LocalLateralPanelProgress
 import com.tessera.launcher.ui.components.ModernWidgetPickerBottomSheet
@@ -356,9 +359,10 @@ fun HomeScreen(
     var activePopUpWidgetApp by remember { mutableStateOf<AppInfo?>(null) }
     var isNotesTasksOpen by remember { mutableStateOf(false) }
     var folderToView by remember { mutableStateOf<AppFolder?>(null) }
+    var isClockPreviewOpen by rememberSaveable { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    val canStartHomeGesture = HomeGestureMath.canStartHomeGesture(
+    val canStartHomeGesture = !isClockPreviewOpen && HomeGestureMath.canStartHomeGesture(
         state = uiState,
         hasFolderOpen = folderToView != null,
         hasAppMenuOpen = selectedAppForMenu != null,
@@ -871,14 +875,19 @@ fun HomeScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
 
-                // Relógio Tipográfico de Autor (Nothing Dot-Matrix, Stacked, Oversized, Minimal)
-                if (uiState.homeClockStyle != "NONE") {
+                // Relógio Tipográfico de Autor (FREE + PRO com preview ao pressionar)
+                val effectiveClockStyle = HomeClockCatalog.effective(uiState.homeClockStyle, uiState.hasProAccess)
+                if (effectiveClockStyle != HomeClockCatalog.NONE) {
                     EditorialClockWidget(
-                        clockStyle = uiState.homeClockStyle,
+                        clockStyle = effectiveClockStyle,
                         formattedTime = uiState.formattedTime,
                         formattedDate = uiState.formattedDate,
                         accentColor = uiState.activeAccentColor,
                         isLightMode = uiState.isLightMode,
+                        onLongPress = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            isClockPreviewOpen = true
+                        },
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(bottom = if (uiState.isPhotoWidgetEnabled) 170.dp else 70.dp)
@@ -2190,6 +2199,20 @@ fun HomeScreen(
             )
         }
 
+        // Modo Preview de Relógios na Home (ao pressionar e segurar o relógio)
+        HomeClockPreviewOverlay(
+            isOpen = isClockPreviewOpen && !uiState.isSettingsOpen && !uiState.isDrawerOpen && !uiState.isFeedOpen,
+            currentStyle = uiState.homeClockStyle,
+            formattedTime = uiState.formattedTime,
+            formattedDate = uiState.formattedDate,
+            accentColor = uiState.activeAccentColor,
+            hasProAccess = uiState.hasProAccess,
+            isLightMode = uiState.isLightMode,
+            onApplyStyle = { viewModel.setHomeClockStyle(it) },
+            onRequirePro = { feat, onAllowed -> viewModel.requirePro(feat, onAllowed) },
+            onDismiss = { isClockPreviewOpen = false }
+        )
+
         // Diálogo Freemium de Upgrade Pro
         uiState.proUpgradeFeatureName?.let { feat ->
             ProUpgradeDialog(
@@ -2197,6 +2220,7 @@ fun HomeScreen(
                 licenseStatus = uiState.licenseStatus,
                 isLightMode = uiState.isLightMode,
                 onOpenLicenseScreen = {
+                    isClockPreviewOpen = false
                     viewModel.dismissProUpgradeDialog()
                     viewModel.openSettings()
                     viewModel.navigateToSettingsSubScreen(SettingsSubScreen.LICENSE)

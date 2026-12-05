@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tessera.launcher.ui.components.AccentColorBottomSheet
 import com.tessera.launcher.ui.components.HomeClockStyleBottomSheet
+import com.tessera.launcher.ui.components.clock.HomeClockCatalog
 import com.tessera.launcher.ui.components.IconPackBottomSheet
 import com.tessera.launcher.ui.components.IconShapeBottomSheet
 import com.tessera.launcher.ui.components.SearchBarStyleBottomSheet
@@ -174,7 +175,12 @@ fun CustomizationScreen(
         "clock_style" -> {
             HomeClockStyleBottomSheet(
                 currentStyle = uiState.homeClockStyle,
+                formattedTime = uiState.formattedTime,
+                formattedDate = uiState.formattedDate,
+                accentColor = uiState.activeAccentColor,
+                hasProAccess = uiState.hasProAccess,
                 onSelectStyle = { viewModel.setHomeClockStyle(it) },
+                onRequirePro = { feat, onAllowed -> viewModel.requirePro(feat, onAllowed) },
                 onDismiss = { openModal = null },
                 isAmoled = uiState.isAmoledMode,
                 isLight = isLight
@@ -986,17 +992,10 @@ fun CustomizationScreen(
                     CustomSettingsRow(
                         icon = Icons.Outlined.AccessTime,
                         title = "Relógio da Tela Inicial",
-                        subtitle = when (uiState.homeClockStyle.uppercase()) {
-                            "NONE" -> "Nenhum (Área Limpa)"
-                            "NOTHING_DOT" -> "Nothing Dot-Matrix"
-                            "EDITORIAL_ELEGANCE", "STACKED_BOLD" -> "Editorial Elegance"
-                            "INLINE_GLANCE", "OVERSIZED_THIN" -> "Inline Glance"
-                            "CUPERTINO_MINIMAL", "CLEAN_MINIMAL", "MINIMAL" -> "Cupertino Minimal"
-                            else -> "Cupertino Minimal"
-                        },
-                        onClick = { viewModel.requirePro("Relógios Editoriais") { openModal = "clock_style" } },
+                        subtitle = HomeClockCatalog.find(uiState.homeClockStyle)?.title ?: "Cupertino Minimal",
+                        onClick = { openModal = "clock_style" },
                         isLight = isLight,
-                        badgeTag = subTag,
+                        badgeTag = if (!uiState.hasProAccess) "FREE + PRO" else subTag,
                         isTrialTag = isTrialTag
                     )
 

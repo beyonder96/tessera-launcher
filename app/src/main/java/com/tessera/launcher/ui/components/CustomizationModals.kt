@@ -47,12 +47,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -63,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tessera.launcher.data.helper.IconPackInfo
+import com.tessera.launcher.ui.components.clock.ClockTierBadge
+import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.clock.HomeClockOption
 import com.tessera.launcher.ui.theme.AmoledBlack
 import com.tessera.launcher.ui.theme.AmoledCardBackground
 import com.tessera.launcher.ui.theme.AmoledCardBorder
@@ -1156,7 +1167,12 @@ private fun DragHandleIndicator(isLight: Boolean = false) {
 @Composable
 fun HomeClockStyleBottomSheet(
     currentStyle: String,
+    formattedTime: String,
+    formattedDate: String,
+    accentColor: Color,
+    hasProAccess: Boolean,
     onSelectStyle: (String) -> Unit,
+    onRequirePro: (featureName: String, onAllowed: () -> Unit) -> Unit,
     onDismiss: () -> Unit,
     isAmoled: Boolean = true,
     isLight: Boolean = false
@@ -1169,14 +1185,7 @@ fun HomeClockStyleBottomSheet(
     }
     val primaryText = if (isLight) Color(0xFF1C1917) else TextPrimary
     val secondaryText = if (isLight) Color(0xFF78716C) else TextSecondary
-    val tertiaryText = if (isLight) Color(0xFFA8A29E) else TextTertiary
-
-    val clockOptions = listOf(
-        "NONE" to ("Nenhum" to "Tela 100% zen, sem relógio fixo (hora na barra de status)"),
-        "CUPERTINO_MINIMAL" to ("Cupertino Minimal" to "Tipografia pura e serena de 46sp com data alinhada"),
-        "EDITORIAL_ELEGANCE" to ("Editorial Elegance" to "Proporção contemporânea balanceada com pílula de vidro"),
-        "INLINE_GLANCE" to ("Inline Glance" to "Uma linha discreta integrando hora, bullet e data")
-    )
+    val normalizedCurrent = remember(currentStyle) { HomeClockCatalog.normalize(currentStyle) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1187,8 +1196,8 @@ fun HomeClockStyleBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 36.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
         ) {
             Text(
                 text = "ESTILO DO RELÓGIO DA HOME",
@@ -1200,65 +1209,179 @@ fun HomeClockStyleBottomSheet(
                 color = secondaryText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 8.dp),
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            clockOptions.forEach { (styleKey, info) ->
-                val (title, description) = info
-                val isSelected = currentStyle.equals(styleKey, ignoreCase = true)
-                val selectedBg = when {
-                    isSelected && isLight -> Color(0xFFEFECE2)
-                    isSelected -> Color(0xFF1E1E26)
-                    else -> Color.Transparent
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(selectedBg)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                onSelectStyle(styleKey)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 540.dp)
+            ) {
+                items(HomeClockCatalog.options, key = { it.key }) { option ->
+                    ClockPreviewCard(
+                        option = option,
+                        isSelected = normalizedCurrent == option.key,
+                        formattedTime = formattedTime,
+                        formattedDate = formattedDate,
+                        accentColor = accentColor,
+                        hasProAccess = hasProAccess,
+                        isLight = isLight,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText,
+                        onClick = {
+                            if (option.isPro && !hasProAccess) {
+                                onRequirePro("Relógio ${option.title}") {
+                                    onSelectStyle(option.key)
+                                    onDismiss()
+                                }
+                            } else {
+                                onSelectStyle(option.key)
                                 onDismiss()
                             }
-                        )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) primaryText else secondaryText
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = description,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = tertiaryText
-                        )
-                    }
-
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = "Selecionado",
-                            tint = primaryText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                        }
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ClockPreviewCard(
+    option: HomeClockOption,
+    isSelected: Boolean,
+    formattedTime: String,
+    formattedDate: String,
+    accentColor: Color,
+    hasProAccess: Boolean,
+    isLight: Boolean,
+    primaryText: Color,
+    secondaryText: Color,
+    onClick: () -> Unit
+) {
+    val cardBg = when {
+        isLight -> Color(0xFFEFECE2)
+        else -> Color(0xFF15151B)
+    }
+    val previewBg = when {
+        isLight -> Color(0xFFE6E1D3)
+        else -> Color(0xFF0C0C10)
+    }
+    val borderColor = when {
+        isSelected -> accentColor
+        isLight -> Color(0x18000000)
+        else -> Color(0x14FFFFFF)
+    }
+    val previewScale = when (option.key) {
+        HomeClockCatalog.MONOLITH -> 0.36f
+        HomeClockCatalog.OUTLINE_GIANT -> 0.42f
+        HomeClockCatalog.DAY_ARC, HomeClockCatalog.ANALOG_HALO -> 0.48f
+        HomeClockCatalog.FLIP, HomeClockCatalog.WORD_CLOCK -> 0.46f
+        HomeClockCatalog.NOTHING_DOT -> 0.48f
+        else -> 0.56f
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor), RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(previewBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .wrapContentSize(unbounded = true)
+                    .graphicsLayer {
+                        scaleX = previewScale
+                        scaleY = previewScale
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ClockFace(
+                    clockStyle = option.key,
+                    formattedTime = formattedTime,
+                    formattedDate = formattedDate,
+                    accentColor = accentColor,
+                    isLightMode = isLight
+                )
+            }
+
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = "Selecionado",
+                        tint = if (accentColor.luminance() > 0.5f) Color.Black else Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = option.title,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = if (isSelected) primaryText else secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            ClockTierBadge(
+                isPro = option.isPro,
+                hasProAccess = hasProAccess,
+                accentColor = accentColor,
+                isLight = isLight
+            )
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Text(
+            text = option.description,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+            color = secondaryText.copy(alpha = 0.78f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

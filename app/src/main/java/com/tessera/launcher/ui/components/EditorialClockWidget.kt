@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tessera.launcher.ui.components.clock.AnalogHaloClock
+import com.tessera.launcher.ui.components.clock.ClockPalette
+import com.tessera.launcher.ui.components.clock.DayArcClock
+import com.tessera.launcher.ui.components.clock.FlipClock
+import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.clock.MonolithClock
+import com.tessera.launcher.ui.components.clock.OutlineGiantClock
+import com.tessera.launcher.ui.components.clock.WordClockFace
 import com.tessera.launcher.ui.theme.TextPrimary
 import com.tessera.launcher.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
@@ -212,8 +222,10 @@ fun NothingDotMatrixClock(
 }
 
 /**
- * Componente principal de Relógios Tipográficos de Autor (Editorial Clocks)
+ * Componente principal de Relógios Tipográficos de Autor (Editorial Clocks).
+ * Toque abre os Alarmes; manter pressionado chama [onLongPress] (modo preview de estilos).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EditorialClockWidget(
     clockStyle: String,
@@ -221,12 +233,13 @@ fun EditorialClockWidget(
     formattedDate: String,
     accentColor: Color,
     isLightMode: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null
 ) {
     if (clockStyle == "NONE" || clockStyle.isBlank()) return
 
     val context = LocalContext.current
-    val onClockClick = {
+    val onClockClick: () -> Unit = {
         try {
             val clockIntent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -242,6 +255,43 @@ fun EditorialClockWidget(
         }
     }
 
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClockClick,
+                onLongClick = onLongPress
+            )
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ClockFace(
+            clockStyle = clockStyle,
+            formattedTime = formattedTime,
+            formattedDate = formattedDate,
+            accentColor = accentColor,
+            isLightMode = isLightMode
+        )
+    }
+}
+
+/**
+ * Renderização pura (sem cliques) de um estilo de relógio. Usada na Home, na galeria
+ * de Configurações e no modo preview.
+ */
+@Composable
+fun ClockFace(
+    clockStyle: String,
+    formattedTime: String,
+    formattedDate: String,
+    accentColor: Color,
+    isLightMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val style = remember(clockStyle) { HomeClockCatalog.normalize(clockStyle) }
+
     val dateFormatted = remember(formattedDate) {
         try {
             val cal = Calendar.getInstance()
@@ -254,19 +304,35 @@ fun EditorialClockWidget(
 
     val primaryTextColor = if (isLightMode) Color(0xFF1C1917) else TextPrimary
     val secondaryTextColor = if (isLightMode) Color(0xFF57534E) else TextSecondary
+    val visibleAccent = if (accentColor != Color.White && accentColor != Color(0xFF111827) && accentColor != Color(0xFF334155) && accentColor != Color(0xFF1C1917)) accentColor else secondaryTextColor
+
+    // Hora real (24h) para relógios analógico / por extenso / arco; recalcula a cada minuto via formattedTime
+    val now = remember(formattedTime) { Calendar.getInstance() }
+    val hour24 = now.get(Calendar.HOUR_OF_DAY)
+    val minuteNow = now.get(Calendar.MINUTE)
+    val timeText = formattedTime.ifBlank { "12:00" }
+    val hourText = timeText.substringBefore(":").trim()
+    val minuteText = timeText.substringAfter(":", "00").take(2)
+    val palette = remember(primaryTextColor, secondaryTextColor, visibleAccent, isLightMode) {
+        ClockPalette(primaryTextColor, secondaryTextColor, visibleAccent, isLightMode)
+    }
 
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClockClick
-            )
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+        modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        when (clockStyle.uppercase(Locale.ROOT)) {
+        when (style) {
+            "NONE" -> {
+                Text(
+                    text = "Sem relógio",
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 1.sp
+                    ),
+                    color = secondaryTextColor.copy(alpha = 0.6f)
+                )
+            }
             "CUPERTINO_MINIMAL", "CLEAN_MINIMAL", "MINIMAL" -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -446,6 +512,13 @@ fun EditorialClockWidget(
                     }
                 }
             }
+
+            HomeClockCatalog.ANALOG_HALO -> AnalogHaloClock(hour24, minuteNow, dateFormatted, palette)
+            HomeClockCatalog.WORD_CLOCK -> WordClockFace(hour24, minuteNow, dateFormatted, palette)
+            HomeClockCatalog.MONOLITH -> MonolithClock(hourText, minuteText, dateFormatted, palette)
+            HomeClockCatalog.DAY_ARC -> DayArcClock(hour24, minuteNow, timeText, dateFormatted, palette)
+            HomeClockCatalog.FLIP -> FlipClock(hourText, minuteText, dateFormatted, palette)
+            HomeClockCatalog.OUTLINE_GIANT -> OutlineGiantClock(hourText, minuteText, dateFormatted, palette)
 
             else -> {
                 Column(
