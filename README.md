@@ -61,7 +61,11 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.3](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.3)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.4](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.4)
+
+### 🆕 Novidades na v4.3.4
+- 🔐 **Sincronização da Chave Pública ECDSA P-256:**
+  - Atualizada a chave pública de licenciamento em `LicenseManager.kt` e `scripts/generate_license.py` para alinhar com a chave de produção e chaves Master (`TESS-MSTR-...`).
 
 ### 🆕 Novidades na v4.3.3
 - ⚡ **Gaveta de Apps Instantânea:**

@@ -227,7 +227,7 @@ class LicenseManager(
          * A chave privada correspondente reside apenas no Cloudflare Worker Secret e no ferramental admin.
          */
         const val PUBLIC_KEY_SPKI_B64 =
-            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc/dtNIizYetfz+/2DxHQ+eqjeJeHWjvR5c9ryVbDpoE/ui/k+rExRnOum7Ni2HVi5evIizouUKS/oBxOj7sRNw=="
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEhFEHRHWH4bQ3iUXB1F9emzIbVO2tA5suIbQLhnsIWjBlN+MF2AZwRP7OXYD627izfTX9iPKveu1UBCgYrFw+Pw=="
 
         fun normalizeKeyInput(raw: String): String {
             val cleaned = raw.uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "")
