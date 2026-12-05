@@ -31,8 +31,8 @@ android {
         applicationId = "com.tessera.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 82
-        versionName = "4.3.4"
+        versionCode = 83
+        versionName = "4.3.5"
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 

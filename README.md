@@ -61,7 +61,15 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.4](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.4)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.5](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.5)
+
+### 🆕 Novidades na v4.3.5
+- 🕒 **Novos Relógios da Tela Inicial (Free & Pro):**
+  - Estilos gratuitos: Nenhum, Cupertino Minimal, Editorial Elegance e Inline Glance — agora acessíveis a todos.
+  - 6 novos relógios exclusivos Pro: **Analog Halo**, **Palavras** (hora por extenso), **Monolith**, **Arco do Dia**, **Flip** e **Outline**. O Nothing Dot-Matrix também passou a ser Pro.
+- 🖼️ **Galeria com Preview ao Vivo:** a tela de Personalização exibe cada relógio em tempo real com as tags `FREE` e `PRO`.
+- 👆 **Modo Preview na Home:** segure o relógio para deslizar entre todos os estilos, ver as tags e aplicar ou desbloquear com Pro ali mesmo.
+- 🔒 **Assinatura expirada:** se o plano Pro acabar, a Home volta ao Cupertino Minimal sem perder sua escolha; ao renovar, o relógio retorna automaticamente.
 
 ### 🆕 Novidades na v4.3.4
 - 🔐 **Sincronização da Chave Pública ECDSA P-256:**
