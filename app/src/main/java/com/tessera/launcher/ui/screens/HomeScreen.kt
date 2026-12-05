@@ -76,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -230,7 +231,7 @@ fun HomeScreen(
 
     val animatedBlurDp by animateDpAsState(
         targetValue = targetBlurDp,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "wallpaperBlurAnimation"
     )
 
@@ -286,7 +287,12 @@ fun HomeScreen(
     }
 
     val targetDrawerOpen = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty()
-    val drawerSpatialSpec = Tessera.motion.springSpatial
+    val drawerSpatialSpec = Tessera.motion.springDrawer
+    val isPanelAtRest by remember { derivedStateOf { panelProgress.value <= 0.01f } }
+    val isDrawerAtRest by remember { derivedStateOf { drawerProgress.value <= 0.01f } }
+    val isClockVisibleByDrawer by remember { derivedStateOf { drawerProgress.value < 0.85f } }
+    val isDrawerProgressVisible by remember { derivedStateOf { drawerProgress.value > 0.005f } }
+
     LaunchedEffect(targetDrawerOpen, isDraggingDrawer) {
         val vel = pendingDrawerVelocity
         pendingDrawerVelocity = 0f
@@ -318,6 +324,11 @@ fun HomeScreen(
         }
     }
 
+    val currentTargetDrawerOpen by rememberUpdatedState(targetDrawerOpen)
+    val currentIsDraggingDrawer by rememberUpdatedState(isDraggingDrawer)
+    val currentIsFeedOpen by rememberUpdatedState(uiState.isFeedOpen)
+    val currentIsDraggingLateral by rememberUpdatedState(isDraggingLateral)
+
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -325,10 +336,14 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 drawerPredictiveBack = 0f
                 settingsPredictiveBack = 0f
-                if (!targetDrawerOpen && !isDraggingDrawer && drawerProgress.value > 0f) {
+                if (currentTargetDrawerOpen && !currentIsDraggingDrawer && drawerProgress.value < 1f) {
+                    scope.launch { drawerProgress.snapTo(1f) }
+                } else if (!currentTargetDrawerOpen && !currentIsDraggingDrawer && drawerProgress.value > 0f) {
                     scope.launch { drawerProgress.snapTo(0f) }
                 }
-                if (!uiState.isFeedOpen && !isDraggingLateral && panelProgress.value > 0f) {
+                if (currentIsFeedOpen && !currentIsDraggingLateral && panelProgress.value < 1f) {
+                    scope.launch { panelProgress.snapTo(1f) }
+                } else if (!currentIsFeedOpen && !currentIsDraggingLateral && panelProgress.value > 0f) {
                     scope.launch { panelProgress.snapTo(0f) }
                 }
             }
@@ -351,12 +366,10 @@ fun HomeScreen(
     )
 
     val isRestingHomeScreen = canStartHomeGesture &&
-        panelProgress.value <= 0.01f &&
-        drawerProgress.value <= 0.01f
+        isPanelAtRest &&
+        isDrawerAtRest
 
     val currentCanStartHomeGesture by rememberUpdatedState(canStartHomeGesture)
-    val currentTargetDrawerOpen by rememberUpdatedState(targetDrawerOpen)
-    val currentIsFeedOpen by rememberUpdatedState(uiState.isFeedOpen)
     val currentLeftScreenMode by rememberUpdatedState(uiState.leftScreenMode)
     val currentIsZenMode by rememberUpdatedState(uiState.isZenModeActive)
     val currentHasProAccess by rememberUpdatedState(uiState.hasProAccess)
@@ -440,7 +453,7 @@ fun HomeScreen(
             uiState.searchQuery.contains("@gemini", ignoreCase = true)
         )
         if ((uiState.isSearchExpanded || uiState.isDrawerOpen) && (uiState.isAutoOpenKeyboard || isExplicitAiSearch)) {
-            kotlinx.coroutines.delay(45)
+            kotlinx.coroutines.delay(16)
             try {
                 focusRequester.requestFocus()
                 keyboardController?.show()
@@ -843,7 +856,7 @@ fun HomeScreen(
         }
 
         // Centro da Tela Inicial: Relógio Tipográfico de Autor, Dica de Primeiro Uso & Moldura de Foto Minimalista
-        if (!uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && drawerProgress.value < 0.85f) {
+        if (!uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && isClockVisibleByDrawer) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -927,7 +940,7 @@ fun HomeScreen(
             }
         }
 
-        val isDrawerActive = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        val isDrawerActive = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || isDrawerProgressVisible
         val isBackdropVisible = uiState.isSearchExpanded || isDrawerActive
         if (isBackdropVisible) {
             Box(
@@ -955,7 +968,7 @@ fun HomeScreen(
         }
 
         // Gaveta Vertical de Aplicativos & Resultados (1:1 GPU-tracked)
-        val isDrawerVisible = uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty() || drawerProgress.value > 0.005f
+        val isDrawerVisible = isDrawerActive
         if (isDrawerVisible) {
             Box(
                 modifier = Modifier
@@ -963,7 +976,7 @@ fun HomeScreen(
                     .graphicsLayer {
                         val p = drawerProgress.value.coerceIn(0f, 1f)
                         alpha = (p * (1f - drawerPredictiveBack * 0.55f)).coerceIn(0f, 1f)
-                        translationY = (1f - p) * (screenHeightPx * 0.14f)
+                        translationY = (1f - p) * (screenHeightPx * 0.08f)
                         val s = 1f - (drawerPredictiveBack * 0.04f)
                         scaleX = s
                         scaleY = s
@@ -1410,12 +1423,7 @@ fun HomeScreen(
                                              } else {
                                                  selectedAppForMenu = app
                                              }
-                                         },
-                                         modifier = Modifier.animateItem(
-                                             fadeInSpec = tween(160),
-                                             placementSpec = Tessera.motion.springSpatialOffset,
-                                             fadeOutSpec = tween(120)
-                                         )
+                                         }
                                      )
                                  }
                              }

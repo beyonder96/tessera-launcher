@@ -79,6 +79,11 @@ import com.tessera.launcher.ui.components.WidgetsQuickEditBottomSheet
 import com.tessera.launcher.ui.components.ZenFocusCard
 import com.tessera.launcher.ui.components.openOrRequestDigitalWellbeing
 import com.tessera.launcher.ui.state.WidgetConfigType
+import com.tessera.launcher.ui.theme.CardShape
+import com.tessera.launcher.ui.theme.DarkSurface
+import com.tessera.launcher.ui.theme.DarkSurfaceBorder
+import com.tessera.launcher.ui.theme.LiquidGlassBackground
+import com.tessera.launcher.ui.theme.LiquidGlassBorderBrush
 
 /**
  * Página Dedicada de Widgets (Shelf — Tela −1).
@@ -269,7 +274,8 @@ fun WidgetsShelfScreen(
                         onOpenBluetooth = onOpenBluetooth,
                         onToggleTorch = onToggleTorch,
                         onCycleRingerMode = onCycleRingerMode,
-                        isLightMode = isLightMode
+                        isLightMode = isLightMode,
+                        isLiquidGlass = isLiquidGlass
                     )
                 }
             }
@@ -284,6 +290,7 @@ fun WidgetsShelfScreen(
                         weatherInfo = weatherInfo,
                         screenTimeInfo = screenTimeInfo,
                         isLightMode = isLightMode,
+                        isLiquidGlass = isLiquidGlass,
                         onWeatherRefresh = onRefreshWeather,
                         onScreenTimeClick = {
                             openOrRequestDigitalWellbeing(context, screenTimeInfo?.hasPermission == true)
@@ -328,7 +335,7 @@ fun WidgetsShelfScreen(
             if (isPredictedAppsWidgetEnabled && predictedApps.isNotEmpty()) {
                 item(key = "shelf_predicted_apps") {
                     JournalCascadeItem(index = 5) {
-                        JournalBentoCard(isLightMode = isLightMode) {
+                        JournalBentoCard(isLightMode = isLightMode, isLiquidGlass = isLiquidGlass) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = "APPS SUGERIDOS",
@@ -563,19 +570,26 @@ fun WidgetsShelfScreen(
 @Composable
 private fun JournalBentoCard(
     isLightMode: Boolean,
+    isLiquidGlass: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val cardBg = if (isLightMode) Color(0xFFEFECE2) else Color(0xFF161820)
-    val cardBorder = if (isLightMode) Color(0xFFDDD8CB) else Color(0x25FFFFFF)
+    val cardBg = if (isLightMode) Color(0xFFEFECE2) else if (isLiquidGlass) LiquidGlassBackground else DarkSurface
+    val cardBorder = if (isLightMode) {
+        BorderStroke(0.5.dp, Color(0xFFDDD8CB))
+    } else if (isLiquidGlass) {
+        BorderStroke(1.dp, LiquidGlassBorderBrush)
+    } else {
+        BorderStroke(1.dp, DarkSurfaceBorder)
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .border(cardBorder, CardShape)
+            .clip(CardShape)
             .background(cardBg)
-            .border(0.5.dp, cardBorder, RoundedCornerShape(20.dp))
-            .padding(14.dp)
+            .padding(16.dp)
     ) {
         content()
     }

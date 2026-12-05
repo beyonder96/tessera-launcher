@@ -61,7 +61,17 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.2](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.2)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.3](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.3)
+
+### 🆕 Novidades na v4.3.3
+- ⚡ **Gaveta de Apps Instantânea:**
+  - Nova curva de mola responsiva (`springDrawer`), eliminação de recomposições por frame com `derivedStateOf` e abertura mais ágil da lista de aplicativos e teclado.
+- 🔒 **Correção após Bloquear/Desbloquear a Tela:**
+  - Corrigido o bug em que os aplicativos desapareciam da gaveta após bloquear e desbloquear o aparelho com a gaveta aberta.
+- 🔍 **Busca sem Sobreposição:**
+  - Corrigida a colisão visual de itens na lista de resultados durante a digitação rápida na busca de aplicativos.
+- 🎨 **Consistência Visual na Central:**
+  - Padronizado o tom neutro escuro e o acabamento de bordas dos cards da Central (Controles Rápidos, Anéis de Telemetria e Apps Sugeridos) com o card Pulso Financeiro.
 
 ### 🆕 Novidades na v4.3.2
 - 🔄 **Atualizações Integradas no Próprio App:**

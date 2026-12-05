@@ -38,6 +38,12 @@ data class TesseraMotion(
         stiffness = 380f,
         dampingRatio = 0.82f
     ),
+    // Abertura e fechamento imediato e responsivo da gaveta de apps
+    val springDrawer: SpringSpec<Float> = spring(
+        stiffness = 1150f,
+        dampingRatio = 0.88f,
+        visibilityThreshold = 0.002f
+    ),
     val springSpatialDp: SpringSpec<Dp> = spring(
         stiffness = 380f,
         dampingRatio = 0.82f

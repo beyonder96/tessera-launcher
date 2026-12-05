@@ -1,6 +1,7 @@
 package com.tessera.launcher.ui.components
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +47,10 @@ import androidx.compose.ui.unit.sp
 import com.tessera.launcher.data.helper.RamInfo
 import com.tessera.launcher.data.helper.ScreenTimeInfo
 import com.tessera.launcher.data.helper.WeatherInfo
+import com.tessera.launcher.ui.theme.DarkSurface
+import com.tessera.launcher.ui.theme.DarkSurfaceBorder
+import com.tessera.launcher.ui.theme.LiquidGlassBackground
+import com.tessera.launcher.ui.theme.LiquidGlassBorderBrush
 import java.util.Locale
 
 /**
@@ -62,6 +67,7 @@ fun QuickControlBentoGrid(
     onToggleTorch: () -> Unit,
     onCycleRingerMode: () -> Unit,
     isLightMode: Boolean,
+    isLiquidGlass: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -80,6 +86,7 @@ fun QuickControlBentoGrid(
                 isActive = isWifiActive,
                 activeColor = Color(0xFF3B82F6),
                 isLightMode = isLightMode,
+                isLiquidGlass = isLiquidGlass,
                 onClick = onOpenWifi,
                 modifier = Modifier.weight(1f)
             )
@@ -92,6 +99,7 @@ fun QuickControlBentoGrid(
                 isActive = isBluetoothActive,
                 activeColor = Color(0xFF6366F1),
                 isLightMode = isLightMode,
+                isLiquidGlass = isLiquidGlass,
                 onClick = onOpenBluetooth,
                 modifier = Modifier.weight(1f)
             )
@@ -109,6 +117,7 @@ fun QuickControlBentoGrid(
                 isActive = isTorchOn,
                 activeColor = Color(0xFFF59E0B),
                 isLightMode = isLightMode,
+                isLiquidGlass = isLiquidGlass,
                 onClick = onToggleTorch,
                 modifier = Modifier.weight(1f)
             )
@@ -131,6 +140,7 @@ fun QuickControlBentoGrid(
                 isActive = ringerMode == 2,
                 activeColor = Color(0xFF10B981),
                 isLightMode = isLightMode,
+                isLiquidGlass = isLiquidGlass,
                 onClick = onCycleRingerMode,
                 modifier = Modifier.weight(1f)
             )
@@ -146,19 +156,26 @@ private fun BentoControlTile(
     isActive: Boolean,
     activeColor: Color,
     isLightMode: Boolean,
+    isLiquidGlass: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardBg = if (isLightMode) Color(0xFFEFECE2) else Color(0xFF161820)
-    val borderColor = if (isLightMode) Color(0xFFDDD8CB) else Color(0x25FFFFFF)
+    val cardBg = if (isLightMode) Color(0xFFEFECE2) else if (isLiquidGlass) LiquidGlassBackground else DarkSurface
+    val cardBorder = if (isLightMode) {
+        BorderStroke(0.5.dp, Color(0xFFDDD8CB))
+    } else if (isLiquidGlass) {
+        BorderStroke(1.dp, LiquidGlassBorderBrush)
+    } else {
+        BorderStroke(1.dp, DarkSurfaceBorder)
+    }
     val textPrimary = if (isLightMode) Color(0xFF1C1917) else Color(0xFFF7F4EB)
     val textSecondary = if (isLightMode) Color(0xFF78716C) else Color(0xFFA8A29E)
 
     Row(
         modifier = modifier
+            .border(cardBorder, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .background(cardBg)
-            .border(0.5.dp, borderColor, RoundedCornerShape(18.dp))
             .tesseraPressable(pressedScale = 0.94f, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -204,22 +221,29 @@ fun JournalTelemetryRingsRow(
     weatherInfo: WeatherInfo? = null,
     screenTimeInfo: ScreenTimeInfo? = null,
     isLightMode: Boolean = false,
+    isLiquidGlass: Boolean = true,
     onWeatherRefresh: (() -> Unit)? = null,
     onScreenTimeClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val cardBg = if (isLightMode) Color(0xFFEFECE2) else Color(0xFF161820)
-    val borderColor = if (isLightMode) Color(0xFFDDD8CB) else Color(0x25FFFFFF)
+    val cardBg = if (isLightMode) Color(0xFFEFECE2) else if (isLiquidGlass) LiquidGlassBackground else DarkSurface
+    val cardBorder = if (isLightMode) {
+        BorderStroke(0.5.dp, Color(0xFFDDD8CB))
+    } else if (isLiquidGlass) {
+        BorderStroke(1.dp, LiquidGlassBorderBrush)
+    } else {
+        BorderStroke(1.dp, DarkSurfaceBorder)
+    }
     val textPrimary = if (isLightMode) Color(0xFF1C1917) else Color(0xFFF7F4EB)
     val textSecondary = if (isLightMode) Color(0xFF78716C) else Color(0xFFA8A29E)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .border(cardBorder, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
             .background(cardBg)
-            .border(0.5.dp, borderColor, RoundedCornerShape(22.dp))
             .padding(vertical = 16.dp, horizontal = 12.dp)
     ) {
         Row(
