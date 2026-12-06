@@ -3569,23 +3569,45 @@ class MainViewModel(
         }
     }
 
-    fun validateSubscriptionByEmailForOnboarding(email: String) {
+    fun saveOnboardingUserEmail(email: String) {
         val cleanEmail = email.trim().lowercase()
-        if (!EMAIL_REGEX.matches(cleanEmail)) {
+        if (!EMAIL_REGEX.matches(cleanEmail)) return
+
+        val currentLicense = preferences.getLicenseInfo()
+        val updatedLicense = currentLicense.copy(licensedEmail = cleanEmail)
+        preferences.saveLicenseInfo(updatedLicense)
+        _uiState.update { it.copy(licenseInfo = preferences.getLicenseInfo()) }
+    }
+
+    fun validateSubscriptionByEmailForOnboarding(email: String) {
+        val raw = email.trim()
+        val parts = raw.split(OTP_SPLIT_REGEX, limit = 2)
+        val cleanEmailPart = parts.firstOrNull().orEmpty().lowercase()
+        val otpCode = parts.getOrNull(1)
+        val isEmailValid = EMAIL_REGEX.matches(cleanEmailPart)
+        val isOtpValid = otpCode == null || OTP_CODE_REGEX.matches(otpCode)
+        if (!isEmailValid || !isOtpValid) {
             _uiState.update {
-                it.copy(autoValidationFeedback = "Digite um e-mail válido para verificar sua assinatura.")
+                it.copy(autoValidationFeedback = "Digite um e-mail válido (ou e-mail + código de 6 dígitos).")
             }
             return
         }
 
+        val curLicense = preferences.getLicenseInfo()
+        if (curLicense.licensedEmail.isNullOrBlank()) {
+            preferences.saveLicenseInfo(curLicense.copy(licensedEmail = cleanEmailPart))
+        }
+        val queryInput = if (otpCode != null) "$cleanEmailPart $otpCode" else cleanEmailPart
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    licenseInfo = preferences.getLicenseInfo(),
                     isAutoValidatingSubscription = true,
-                    autoValidationFeedback = "Consultando assinatura de $cleanEmail..."
+                    autoValidationFeedback = "Consultando assinatura de $cleanEmailPart..."
                 )
             }
-            paymentClient.restorePurchasesByEmail(cleanEmail)
+            paymentClient.restorePurchasesByEmail(queryInput)
                 .onSuccess { result ->
                     val license = result.licenseInfo
                     if (license != null && license.isCurrentlyValid()) {
@@ -3603,7 +3625,7 @@ class MainViewModel(
                             it.copy(
                                 isAutoValidatingSubscription = false,
                                 autoValidationFeedback = result.message
-                                    ?: "Nenhuma assinatura ativa para $cleanEmail. Modo Teste de 72h permanece ativo."
+                                    ?: "Nenhuma assinatura ativa para $cleanEmailPart. Modo Teste de 72h permanece ativo."
                             )
                         }
                     }
@@ -3816,7 +3838,9 @@ class MainViewModel(
     }
 
     companion object {
-        private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+\$")
+        private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}\$")
+        private val OTP_SPLIT_REGEX = Regex("[:|\\s]+")
+        private val OTP_CODE_REGEX = Regex("^\\d{6}\$")
     }
 }
 

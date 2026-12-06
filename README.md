@@ -61,7 +61,12 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.5](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.5)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.6](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.6)
+
+### 🆕 Novidades na v4.3.6
+- ✨ **Springy Input no Onboarding (120Hz):**
+  - Novo campo de e-mail nativo em Jetpack Compose com física de molas 1D: cada letra inserida ou colada entra com quique e rotação em cascata, caracteres apagados flutuam ao sair e o cursor se estica conforme a velocidade de deslocamento.
+  - Disponível no Ato 5 logo abaixo do botão do Google para vincular o e-mail de novos usuários (com confirmação em pílula verde animada e pré-preenchimento automático no checkout) e também na restauração de assinatura por e-mail/OTP.
 
 ### 🆕 Novidades na v4.3.5
 - 🕒 **Novos Relógios da Tela Inicial (Free & Pro):**

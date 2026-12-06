@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -169,6 +170,14 @@ fun TesseraCheckoutModal(
     var emailInput by rememberSaveable { mutableStateOf(licenseInfo.licensedEmail.orEmpty()) }
     var showRestoreSection by rememberSaveable { mutableStateOf(false) }
     var restoreEmailInput by rememberSaveable { mutableStateOf(licenseInfo.licensedEmail.orEmpty()) }
+
+    LaunchedEffect(licenseInfo.licensedEmail) {
+        val saved = licenseInfo.licensedEmail.orEmpty()
+        if (saved.isNotBlank()) {
+            if (emailInput.isBlank()) emailInput = saved
+            if (restoreEmailInput.isBlank()) restoreEmailInput = saved
+        }
+    }
 
     val openUrl: (String) -> Unit = { url ->
         openUrlInCustomTabs(

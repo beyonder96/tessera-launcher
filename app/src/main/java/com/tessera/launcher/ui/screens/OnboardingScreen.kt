@@ -70,7 +70,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -131,6 +130,8 @@ import com.tessera.launcher.data.license.LicenseManager
 import com.tessera.launcher.data.license.LicenseTier
 import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
 import com.tessera.launcher.ui.components.DefaultLauncherAnimatedCard
+import com.tessera.launcher.ui.components.SpringyEmailInput
+import com.tessera.launcher.ui.components.SpringyInputSubmitMode
 import com.tessera.launcher.ui.components.SubscriptionMicroTagLabel
 import com.tessera.launcher.ui.state.LauncherUiState
 import com.tessera.launcher.ui.theme.ACCENT_COLOR_OPTIONS
@@ -1673,6 +1674,13 @@ private fun Act5SubscriptionAndLaunch(
     var keyFeedback by remember { mutableStateOf<String?>(null) }
     var isKeySuccess by remember { mutableStateOf(false) }
 
+    LaunchedEffect(uiState.licenseInfo.licensedEmail) {
+        val saved = uiState.licenseInfo.licensedEmail.orEmpty()
+        if (saved.isNotBlank() && inputEmail.isBlank()) {
+            inputEmail = saved
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1749,7 +1757,7 @@ private fun Act5SubscriptionAndLaunch(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Entre em 1 toque para personalizar seu nome e restaurar automaticamente sua licença Pro.",
+                        text = "Entre em 1 toque com o Google ou vincule seu e-mail para personalizar sua conta e liberar 72h Pro.",
                         fontSize = 12.sp,
                         lineHeight = 16.5.sp,
                         color = textSecondary
@@ -1797,6 +1805,48 @@ private fun Act5SubscriptionAndLaunch(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = cardBorder,
+                            thickness = 1.dp
+                        )
+                        Text(
+                            text = "OU VINCULE SEU E-MAIL",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = textSecondary
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = cardBorder,
+                            thickness = 1.dp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    SpringyEmailInput(
+                        initialValue = uiState.licenseInfo.licensedEmail.orEmpty(),
+                        label = "Seu endereço de e-mail",
+                        successLabel = "E-mail vinculado",
+                        submitMode = SpringyInputSubmitMode.INSTANT_CONFIRM,
+                        startsConfirmed = !uiState.licenseInfo.licensedEmail.isNullOrBlank(),
+                        isLightMode = isLight,
+                        accentColor = accent,
+                        onValidSubmit = { validEmail ->
+                            keyboardController?.hide()
+                            viewModel.saveOnboardingUserEmail(validEmail)
+                        }
+                    )
+
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Box(
@@ -1808,7 +1858,11 @@ private fun Act5SubscriptionAndLaunch(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Continuar sem conta (Modo Teste 72h)",
+                            text = if (!uiState.licenseInfo.licensedEmail.isNullOrBlank()) {
+                                "Continuar com Modo Teste 72h →"
+                            } else {
+                                "Continuar sem conta (Modo Teste 72h)"
+                            },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = textSecondary
@@ -2193,97 +2247,36 @@ private fun Act5SubscriptionAndLaunch(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             if (activationTab == 0) {
-                                // Validação por E-mail vinculado à assinatura
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isLight) Color(0xFFE8E4D8) else Color(0xFF14141B))
-                                        .border(
-                                            BorderStroke(1.dp, if (isLight) Color(0xFFDDD8CB) else Color(0xFF242432)),
-                                            RoundedCornerShape(12.dp)
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 11.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.Email, null, tint = textSecondary, modifier = Modifier.size(16.dp))
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (inputEmail.isEmpty()) {
-                                                Text(
-                                                    text = "seu@email.com",
-                                                    style = TextStyle(fontSize = 13.sp, color = textSecondary.copy(alpha = 0.5f))
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = inputEmail,
-                                                onValueChange = { inputEmail = it },
-                                                singleLine = true,
-                                                textStyle = TextStyle(
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = textPrimary
-                                                ),
-                                                cursorBrush = SolidColor(if (isLight) Color.Black else Color.White),
-                                                keyboardOptions = KeyboardOptions(
-                                                    keyboardType = KeyboardType.Email,
-                                                    imeAction = ImeAction.Done
-                                                ),
-                                                keyboardActions = KeyboardActions(
-                                                    onDone = {
-                                                        keyboardController?.hide()
-                                                        viewModel.validateSubscriptionByEmailForOnboarding(inputEmail)
-                                                    }
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        }
+                                // Validação por E-mail vinculado à assinatura (aceita também "email 123456" para OTP)
+                                val autoFeedback = uiState.autoValidationFeedback
+                                val isAutoError = autoFeedback?.let { msg ->
+                                    msg.contains("inválid", ignoreCase = true) ||
+                                        msg.contains("válido", ignoreCase = true) ||
+                                        msg.contains("Sem conexão", ignoreCase = true) ||
+                                        msg.contains("Erro", ignoreCase = true)
+                                } == true
+
+                                SpringyEmailInput(
+                                    initialValue = inputEmail,
+                                    label = "E-mail da assinatura",
+                                    successLabel = "Assinatura ativa!",
+                                    invalidErrorText = "Confira o e-mail (ou digite e-mail + código de 6 dígitos)",
+                                    submitMode = SpringyInputSubmitMode.EXTERNAL_VALIDATION,
+                                    isConfirmedExternal = isPaidOrMaster,
+                                    isLoading = uiState.isAutoValidatingSubscription,
+                                    allowOtpSuffix = true,
+                                    allowTapToEditWhenConfirmed = false,
+                                    externalHelperText = autoFeedback,
+                                    isExternalHelperError = isAutoError,
+                                    isLightMode = isLight,
+                                    accentColor = accent,
+                                    onValueChange = { inputEmail = it },
+                                    onValidSubmit = { submitted ->
+                                        keyboardController?.hide()
+                                        inputEmail = submitted
+                                        viewModel.validateSubscriptionByEmailForOnboarding(submitted)
                                     }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isLight) Color(0xFF1C1917) else Color.White)
-                                        .clickable(enabled = !uiState.isAutoValidatingSubscription) {
-                                            keyboardController?.hide()
-                                            viewModel.validateSubscriptionByEmailForOnboarding(inputEmail)
-                                        }
-                                        .tesseraPressFeedback(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (uiState.isAutoValidatingSubscription) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = if (isLight) Color.White else Color.Black,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Validar Assinatura da Conta",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isLight) Color.White else Color.Black
-                                        )
-                                    }
-                                }
-
-                                uiState.autoValidationFeedback?.let { feedback ->
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = feedback,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.5.sp,
-                                        color = if (isPaidOrMaster) Color(0xFF10B981) else textSecondary
-                                    )
-                                }
+                                )
                             } else {
                                 // Ativação por Chave TESS-XXXX-XXXX-XXXX
                                 Box(
