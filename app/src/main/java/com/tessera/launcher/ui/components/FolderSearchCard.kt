@@ -44,11 +44,18 @@ import com.tessera.launcher.ui.theme.LiquidGlassBorderBrush
 import com.tessera.launcher.ui.theme.TextPrimary
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.ui.text.style.TextOverflow
+import com.tessera.launcher.ui.theme.LightCardBackground
+import com.tessera.launcher.ui.theme.LightCardBorder
+import com.tessera.launcher.ui.theme.LightTextPrimary
+import com.tessera.launcher.ui.theme.LightTextSecondary
 
 private fun drawableToBitmap(drawable: Drawable): Bitmap {
     if (drawable is BitmapDrawable && drawable.bitmap != null) {
@@ -72,18 +79,27 @@ fun FolderSearchCard(
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (AppFolder) -> Unit,
     modifier: Modifier = Modifier,
-    isLiquidGlass: Boolean = true
+    isLiquidGlass: Boolean = true,
+    isLightMode: Boolean = false
 ) {
     val folderApps = remember(folder.packageNames, allApps) {
         folder.packageNames.mapNotNull { pkg -> allApps.find { it.packageName == pkg } }
     }
 
-    val border = if (isLiquidGlass) {
-        BorderStroke(1.dp, LiquidGlassBorderBrush)
-    } else {
-        BorderStroke(1.dp, DarkSurfaceBorder)
+    val border = when {
+        isLightMode -> BorderStroke(1.dp, LightCardBorder)
+        isLiquidGlass -> BorderStroke(1.dp, LiquidGlassBorderBrush)
+        else -> BorderStroke(1.dp, DarkSurfaceBorder)
     }
-    val background = if (isLiquidGlass) LiquidGlassBackground else DarkSurface
+    val background = when {
+        isLightMode -> LightCardBackground
+        isLiquidGlass -> LiquidGlassBackground
+        else -> DarkSurface
+    }
+    val tileBg = if (isLightMode) Color(0xFFE8E4D8) else Color(0xFF1B1B22)
+    val tileBorder = if (isLightMode) Color(0xFFDDD8CB) else Color(0xFF282834)
+    val primaryText = if (isLightMode) LightTextPrimary else TextPrimary
+    val secondaryText = if (isLightMode) LightTextSecondary else Color(0xFF8E8E98)
 
     val monoFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -116,14 +132,14 @@ fun FolderSearchCard(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1B1B22))
-                        .border(BorderStroke(1.dp, Color(0xFF282834)), RoundedCornerShape(14.dp)),
+                        .background(tileBg)
+                        .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Folder,
                         contentDescription = folder.name,
-                        tint = TextPrimary,
+                        tint = primaryText,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -137,7 +153,7 @@ fun FolderSearchCard(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = TextPrimary,
+                        color = primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -145,14 +161,14 @@ fun FolderSearchCard(
                     Text(
                         text = if (folderApps.size == 1) "1 aplicativo" else "${folderApps.size} aplicativos",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = Color(0xFF8E8E98)
+                        color = secondaryText
                     )
                 }
 
                 Icon(
                     imageVector = Icons.Outlined.ChevronRight,
                     contentDescription = "Abrir pasta",
-                    tint = Color(0xFF6E6E78),
+                    tint = secondaryText,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -175,8 +191,8 @@ fun FolderSearchCard(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(RoundedCornerShape(15.dp))
-                                .background(Color(0xFF1B1B22))
-                                .border(BorderStroke(1.dp, Color(0xFF282834)), RoundedCornerShape(15.dp))
+                                .background(tileBg)
+                                .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(15.dp))
                                 .combinedClickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -195,7 +211,7 @@ fun FolderSearchCard(
                             } else {
                                 Text(
                                     text = app.firstLetter.toString(),
-                                    color = TextPrimary,
+                                    color = primaryText,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp
                                 )
@@ -210,8 +226,8 @@ fun FolderSearchCard(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(RoundedCornerShape(15.dp))
-                                .background(Color(0xFF18181E))
-                                .border(BorderStroke(1.dp, Color(0xFF262630)), RoundedCornerShape(15.dp))
+                                .background(tileBg)
+                                .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(15.dp))
                                 .combinedClickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -225,12 +241,101 @@ fun FolderSearchCard(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 ),
-                                color = TextPrimary
+                                color = primaryText
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Faixa horizontal de pastas exibida na gaveta de apps para acesso direto com 1 toque.
+ */
+@Composable
+fun DrawerFoldersSection(
+    folders: List<AppFolder>,
+    allApps: List<AppInfo>,
+    onFolderClick: (AppFolder) -> Unit,
+    isLightMode: Boolean = false,
+    isAmoledMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (folders.isEmpty()) return
+
+    val chipBg = when {
+        isLightMode -> LightCardBackground
+        isAmoledMode -> Color(0xFF101014)
+        else -> DarkSurface
+    }
+    val chipBorder = if (isLightMode) LightCardBorder else DarkSurfaceBorder
+    val primaryText = if (isLightMode) LightTextPrimary else TextPrimary
+    val secondaryText = if (isLightMode) LightTextSecondary else Color(0xFF8E8E98)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "PASTAS",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            ),
+            color = secondaryText,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(folders, key = { "drawer_folder_${it.id}_${it.name}" }) { folder ->
+                val count = remember(folder.packageNames, allApps) {
+                    folder.packageNames.count { pkg -> allApps.any { it.packageName == pkg } }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(chipBg)
+                        .border(BorderStroke(1.dp, chipBorder), RoundedCornerShape(16.dp))
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onFolderClick(folder) }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = primaryText,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = secondaryText
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }

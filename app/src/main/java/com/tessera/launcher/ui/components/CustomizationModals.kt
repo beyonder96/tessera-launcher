@@ -50,12 +50,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -74,6 +77,8 @@ import com.tessera.launcher.data.helper.IconPackInfo
 import com.tessera.launcher.ui.components.clock.ClockTierBadge
 import com.tessera.launcher.ui.components.clock.HomeClockCatalog
 import com.tessera.launcher.ui.components.clock.HomeClockOption
+import com.tessera.launcher.ui.components.search.SearchBarStyleCatalog
+import com.tessera.launcher.ui.components.search.SearchBarStyleOption
 import com.tessera.launcher.ui.theme.AmoledBlack
 import com.tessera.launcher.ui.theme.AmoledCardBackground
 import com.tessera.launcher.ui.theme.AmoledCardBorder
@@ -91,7 +96,15 @@ import com.tessera.launcher.ui.theme.TextTertiary
 @Composable
 fun SearchBarStyleBottomSheet(
     currentStyle: String,
+    searchBarTextType: String,
+    searchBarCustomText: String,
+    currentTime: String,
+    isLiquidGlass: Boolean,
+    searchBarOpacity: Int,
+    accentColor: Color,
+    hasProAccess: Boolean,
     onSelectStyle: (String) -> Unit,
+    onRequirePro: (featureName: String, onAllowed: () -> Unit) -> Unit,
     onDismiss: () -> Unit,
     isAmoled: Boolean = true,
     isLight: Boolean = false
@@ -104,6 +117,8 @@ fun SearchBarStyleBottomSheet(
     }
     val primaryText = if (isLight) Color(0xFF1C1917) else TextPrimary
     val secondaryText = if (isLight) Color(0xFF78716C) else TextSecondary
+    val normalizedCurrent = remember(currentStyle) { SearchBarStyleCatalog.normalize(currentStyle) }
+    val dummyFocusRequester = remember { FocusRequester() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -114,11 +129,11 @@ fun SearchBarStyleBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "SEARCH BAR STYLE",
+                text = "ESTILO DA BARRA DE PESQUISA",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -127,144 +142,171 @@ fun SearchBarStyleBottomSheet(
                 color = secondaryText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 8.dp),
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            val styles = listOf(
-                "pill" to "Pill",
-                "split_pill" to "Split Pill",
-                "rounded" to "Rounded",
-                "split_rounded" to "Split Rounded",
-                "square" to "Square",
-                "split_square" to "Split Square"
-            )
-
-            styles.forEach { (styleKey, styleLabel) ->
-                val isSelected = currentStyle.equals(styleKey, ignoreCase = true)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                onSelectStyle(styleKey)
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 540.dp)
+            ) {
+                items(SearchBarStyleCatalog.options, key = { it.key }) { option ->
+                    SearchBarPreviewCard(
+                        option = option,
+                        isSelected = normalizedCurrent == option.key,
+                        searchBarTextType = searchBarTextType,
+                        searchBarCustomText = searchBarCustomText,
+                        currentTime = currentTime,
+                        isLiquidGlass = isLiquidGlass,
+                        isAmoled = isAmoled,
+                        isLight = isLight,
+                        searchBarOpacity = searchBarOpacity,
+                        accentColor = accentColor,
+                        hasProAccess = hasProAccess,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText,
+                        focusRequester = dummyFocusRequester,
+                        onClick = {
+                            if (option.isPro && !hasProAccess) {
+                                onRequirePro("Barra ${option.title}") {
+                                    onSelectStyle(option.key)
+                                    onDismiss()
+                                }
+                            } else {
+                                onSelectStyle(option.key)
                                 onDismiss()
                             }
-                        )
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SearchBarStyleGlyph(styleKey = styleKey, isLight = isLight)
-
-                    Spacer(modifier = Modifier.width(20.dp))
-
-                    Text(
-                        text = styleLabel,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            fontSize = 16.sp
-                        ),
-                        color = primaryText,
-                        modifier = Modifier.weight(1f)
+                        }
                     )
-
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = "Selecionado",
-                            tint = primaryText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SearchBarStyleGlyph(styleKey: String, isLight: Boolean = false) {
-    val glyphColor = if (isLight) Color(0xFFDDD8CB) else Color(0xFF282830)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.width(76.dp)
+private fun SearchBarPreviewCard(
+    option: SearchBarStyleOption,
+    isSelected: Boolean,
+    searchBarTextType: String,
+    searchBarCustomText: String,
+    currentTime: String,
+    isLiquidGlass: Boolean,
+    isAmoled: Boolean,
+    isLight: Boolean,
+    searchBarOpacity: Int,
+    accentColor: Color,
+    hasProAccess: Boolean,
+    primaryText: Color,
+    secondaryText: Color,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit
+) {
+    val cardBg = if (isLight) Color(0xFFEFECE2) else Color(0xFF15151B)
+    val previewBg = if (isLight) Color(0xFFE6E1D3) else Color(0xFF0C0C10)
+    val borderColor = when {
+        isSelected -> accentColor
+        isLight -> Color(0x18000000)
+        else -> Color(0x14FFFFFF)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor), RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(12.dp)
     ) {
-        when (styleKey) {
-            "pill" -> {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(previewBg)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            SearchMorphingDock(
+                isExpanded = true,
+                searchQuery = "",
+                onQueryChange = {},
+                onExpandClick = {},
+                onOpenSettings = {},
+                focusRequester = focusRequester,
+                searchBarStyle = option.key,
+                searchBarTextType = searchBarTextType,
+                searchBarCustomText = searchBarCustomText,
+                currentTime = currentTime,
+                isLiquidGlass = isLiquidGlass,
+                isAmoledMode = isAmoled,
+                isLightMode = isLight,
+                searchBarOpacity = searchBarOpacity,
+                isGeminiGlowEnabled = false,
+                showAiAssistant = false,
+                accentColor = accentColor,
+                isPreviewMode = true
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = option.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                    ),
+                    color = if (isSelected) primaryText else secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = option.description,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = secondaryText.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            ClockTierBadge(
+                isPro = option.isPro,
+                hasProAccess = hasProAccess,
+                accentColor = accentColor,
+                isLight = isLight
+            )
+
+            if (isSelected) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
-                        .background(glyphColor)
-                )
-            }
-            "split_pill" -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .clip(CircleShape)
-                        .background(glyphColor)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(glyphColor)
-                )
-            }
-            "rounded" -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(glyphColor)
-                )
-            }
-            "split_rounded" -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(glyphColor)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(glyphColor)
-                )
-            }
-            "square" -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
-                        .background(glyphColor)
-                )
-            }
-            "split_square" -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .background(glyphColor)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .background(glyphColor)
-                )
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = "Selecionado",
+                        tint = if (accentColor.luminance() > 0.5f) Color.Black else Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }

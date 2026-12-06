@@ -178,6 +178,7 @@ data class LauncherUiState(
     val isExactSearchEnabled: Boolean = false,
     val isAppShortcutsEnabled: Boolean = true,
     val isWebSearchEnabled: Boolean = true,
+    val isSettingsSearchEnabled: Boolean = true,
     val isContactsSearchEnabled: Boolean = false,
     val isCalculatorCardEnabled: Boolean = true,
     val isDinoWidgetEnabled: Boolean = false,

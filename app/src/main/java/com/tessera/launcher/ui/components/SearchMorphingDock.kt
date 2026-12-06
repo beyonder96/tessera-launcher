@@ -21,6 +21,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -52,23 +54,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -81,6 +90,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tessera.launcher.ui.components.search.SearchBarStyleCatalog
 import com.tessera.launcher.ui.theme.AmoledCardBackground
 import com.tessera.launcher.ui.theme.AmoledCardBorder
 import com.tessera.launcher.ui.theme.DarkSurface
@@ -124,6 +134,9 @@ fun SearchMorphingDock(
     searchBarOpacity: Int = 100,
     isGeminiGlowEnabled: Boolean = true,
     showAiAssistant: Boolean = false,
+    accentColor: Color = Color.White,
+    onLongPress: (() -> Unit)? = null,
+    isPreviewMode: Boolean = false,
     onAiSearchClick: () -> Unit = {},
     onSearchSubmit: (String) -> Unit = {}
 ) {
@@ -131,9 +144,21 @@ fun SearchMorphingDock(
     val screenWidth = configuration.screenWidthDp.dp
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val effectiveGeminiGlow = showAiAssistant && isGeminiGlowEnabled
+    val effectiveGeminiGlow = showAiAssistant && isGeminiGlowEnabled && !isPreviewMode
 
-    val isSplit = searchBarStyle.startsWith("split_")
+    val normalizedStyle = remember(searchBarStyle) { SearchBarStyleCatalog.normalize(searchBarStyle) }
+    val isSplit = normalizedStyle.startsWith("split_")
+    val isMinimalLine = normalizedStyle == SearchBarStyleCatalog.MINIMAL_LINE
+    val isFloatingGlass = normalizedStyle == SearchBarStyleCatalog.FLOATING_GLASS
+    val isNothingDot = normalizedStyle == SearchBarStyleCatalog.NOTHING_DOT
+    val isEditorialMono = normalizedStyle == SearchBarStyleCatalog.EDITORIAL_MONO
+    val isAccentGlow = normalizedStyle == SearchBarStyleCatalog.ACCENT_GLOW
+
+    val hasCustomAccent = accentColor != Color.White &&
+        accentColor != Color(0xFF111827) &&
+        accentColor != Color(0xFF334155) &&
+        accentColor != Color(0xFF1C1917)
+    val resolvedAccent = if (hasCustomAccent) accentColor else if (isLightMode) Color(0xFF4F46E5) else Color(0xFFA5B4FC)
 
     var textFieldValue by remember {
         mutableStateOf(
@@ -153,11 +178,25 @@ fun SearchMorphingDock(
         }
     }
 
-    val dockShape = Tessera.shapes.pill
-    val buttonShape = Tessera.shapes.full
+    val dockShape = when (normalizedStyle) {
+        SearchBarStyleCatalog.ROUNDED,
+        SearchBarStyleCatalog.SPLIT_ROUNDED,
+        SearchBarStyleCatalog.NOTHING_DOT -> RoundedCornerShape(16.dp)
+        SearchBarStyleCatalog.SQUARE,
+        SearchBarStyleCatalog.SPLIT_SQUARE,
+        SearchBarStyleCatalog.EDITORIAL_MONO -> RoundedCornerShape(4.dp)
+        SearchBarStyleCatalog.MINIMAL_LINE -> RoundedCornerShape(0.dp)
+        else -> Tessera.shapes.pill
+    }
+    val buttonShape = when (normalizedStyle) {
+        SearchBarStyleCatalog.SPLIT_ROUNDED -> RoundedCornerShape(16.dp)
+        SearchBarStyleCatalog.SPLIT_SQUARE -> RoundedCornerShape(4.dp)
+        else -> Tessera.shapes.full
+    }
 
     val opacityFraction = (searchBarOpacity.coerceIn(0, 100) / 100f)
-    val shouldUseLiquidGlass = isLiquidGlass || opacityFraction < 0.98f
+    val shouldUseLiquidGlass = (isLiquidGlass || opacityFraction < 0.98f || isFloatingGlass) &&
+        !isMinimalLine && !isEditorialMono && !isNothingDot
 
     // Borda moderna com gradiente sutil de luz física especular
     val modernSpecularBorder = remember(isLightMode, opacityFraction) {
@@ -178,106 +217,123 @@ fun SearchMorphingDock(
         }
     }
 
-    // Só instancia `rememberInfiniteTransition` quando o brilho Gemini está de fato visível!
-    val dockBorder = if (effectiveGeminiGlow && isExpanded) {
-        val infiniteTransition = rememberInfiniteTransition(label = "phone_ai_glow")
-        val aiGlowAngle by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3500, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "ai_glow_rotation"
-        )
-        val rad = Math.toRadians(aiGlowAngle.toDouble())
-        val cosVal = Math.cos(rad).toFloat()
-        val sinVal = Math.sin(rad).toFloat()
-        val aiBorderBrush = remember(aiGlowAngle, isLightMode) {
-            Brush.linearGradient(
-                colors = if (isLightMode) com.tessera.launcher.ui.theme.PhoneAiLightGlowColors
-                         else com.tessera.launcher.ui.theme.PhoneAiWhiteGlowColors,
-                start = Offset(x = 500f * (1f - cosVal), y = 200f * (1f - sinVal)),
-                end = Offset(x = 500f * (1f + cosVal), y = 200f * (1f + sinVal))
+    val dockBorder: BorderStroke? = when {
+        isMinimalLine || isNothingDot -> null
+        effectiveGeminiGlow && isExpanded -> {
+            val infiniteTransition = rememberInfiniteTransition(label = "phone_ai_glow")
+            val aiGlowAngle by infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 3500, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "ai_glow_rotation"
             )
+            val rad = Math.toRadians(aiGlowAngle.toDouble())
+            val cosVal = Math.cos(rad).toFloat()
+            val sinVal = Math.sin(rad).toFloat()
+            val aiBorderBrush = remember(aiGlowAngle, isLightMode) {
+                Brush.linearGradient(
+                    colors = if (isLightMode) com.tessera.launcher.ui.theme.PhoneAiLightGlowColors
+                    else com.tessera.launcher.ui.theme.PhoneAiWhiteGlowColors,
+                    start = Offset(x = 500f * (1f - cosVal), y = 200f * (1f - sinVal)),
+                    end = Offset(x = 500f * (1f + cosVal), y = 200f * (1f + sinVal))
+                )
+            }
+            BorderStroke(0.8.dp, aiBorderBrush)
         }
-        BorderStroke(0.8.dp, aiBorderBrush)
-    } else if (shouldUseLiquidGlass) {
-        BorderStroke(0.75.dp, appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = opacityFraction))
-    } else {
-        BorderStroke(0.5.dp, modernSpecularBorder)
+        isAccentGlow -> BorderStroke(
+            1.2.dp,
+            Brush.horizontalGradient(
+                listOf(
+                    resolvedAccent.copy(alpha = 0.45f),
+                    resolvedAccent,
+                    resolvedAccent.copy(alpha = 0.45f)
+                )
+            )
+        )
+        isEditorialMono -> BorderStroke(
+            1.dp,
+            if (isLightMode) Color(0x331C1917) else Color(0x38FFFFFF)
+        )
+        isFloatingGlass -> BorderStroke(
+            1.dp,
+            appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = (opacityFraction * 1.15f).coerceAtMost(1f))
+        )
+        shouldUseLiquidGlass -> BorderStroke(
+            0.75.dp,
+            appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = opacityFraction)
+        )
+        else -> BorderStroke(0.5.dp, modernSpecularBorder)
     }
 
-    val dockBgModifier = if (shouldUseLiquidGlass) {
-        Modifier.background(
+    val dockBgModifier = when {
+        isMinimalLine -> Modifier.background(Color.Transparent)
+        isEditorialMono -> Modifier.background(
+            if (isLightMode) Color(0xFFFDFBF5) else Color(0xFF0E0E13)
+        )
+        isNothingDot -> Modifier.background(
+            if (isLightMode) Color(0xE8F3F0E6) else Color(0xDF0D0D11)
+        )
+        shouldUseLiquidGlass -> Modifier.background(
             appleLiquidGlassSurfaceBrush(
                 isLightMode = isLightMode,
                 isAmoledMode = isAmoledMode,
-                alphaFactor = opacityFraction
+                alphaFactor = if (isFloatingGlass) (opacityFraction * 0.85f).coerceAtLeast(0.4f) else opacityFraction
             )
         )
-    } else if (isAmoledMode) {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    AmoledCardBackground,
-                    Color(0xFF070709)
-                )
-            )
+        isAmoledMode -> Modifier.background(
+            Brush.verticalGradient(listOf(AmoledCardBackground, Color(0xFF070709)))
         )
-    } else if (isLightMode) {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    Color(0xFFFAF8F2),
-                    Color(0xFFEFECE2)
-                )
-            )
+        isLightMode -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFFFAF8F2), Color(0xFFEFECE2)))
         )
-    } else {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    Color(0xFF16161D),
-                    Color(0xFF0F0F14)
-                )
-            )
+        else -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF16161D), Color(0xFF0F0F14)))
         )
     }
 
-    val shadowElevation = (10.dp * opacityFraction)
-    val shadowAmbientColor = if (isLightMode) {
-        Color(0x14000000)
-    } else {
-        Color.Black.copy(alpha = 0.25f * opacityFraction)
+    val shadowElevation = when {
+        isMinimalLine -> 0.dp
+        isFloatingGlass -> 14.dp * opacityFraction
+        else -> 10.dp * opacityFraction
     }
-    val shadowSpotColor = if (opacityFraction < 0.95f) {
-        Color.Transparent
-    } else {
-        if (isLightMode) Color(0x22000000) else Color.Black.copy(alpha = 0.45f)
+    val shadowAmbientColor = when {
+        isMinimalLine -> Color.Transparent
+        isAccentGlow -> resolvedAccent.copy(alpha = 0.25f)
+        isLightMode -> Color(0x14000000)
+        else -> Color.Black.copy(alpha = 0.25f * opacityFraction)
+    }
+    val shadowSpotColor = when {
+        isMinimalLine || opacityFraction < 0.95f -> Color.Transparent
+        isAccentGlow -> resolvedAccent.copy(alpha = 0.35f)
+        isLightMode -> Color(0x22000000)
+        else -> Color.Black.copy(alpha = 0.45f)
     }
 
     val dockTextPrimary = if (isLightMode) {
-        if (opacityFraction < 0.35f) Color.White else LightTextPrimary
+        if (opacityFraction < 0.35f && !isMinimalLine) Color.White else LightTextPrimary
     } else {
         TextPrimary
     }
     val dockPlaceholderColor = if (isLightMode) {
-        if (opacityFraction < 0.35f) Color(0xCCFFFFFF) else Color(0xFF6B7280)
+        if (opacityFraction < 0.35f && !isMinimalLine) Color(0xCCFFFFFF) else Color(0xFF6B7280)
     } else {
         Color(0xFF70707C)
     }
-    val dockIconTint = if (isLightMode) {
-        if (opacityFraction < 0.35f) Color.White else Color(0xFF374151)
-    } else {
-        Color(0xFF82828E)
+    val dockIconTint = when {
+        isAccentGlow -> resolvedAccent
+        isLightMode -> if (opacityFraction < 0.35f && !isMinimalLine) Color.White else Color(0xFF374151)
+        else -> Color(0xFF82828E)
     }
-    val dockGearTint = if (isLightMode) {
-        if (opacityFraction < 0.35f) Color.White else Color(0xFF374151)
-    } else {
-        Color(0xFFA0A0AA)
+    val dockGearTint = when {
+        isAccentGlow -> resolvedAccent.copy(alpha = 0.9f)
+        isLightMode -> if (opacityFraction < 0.35f && !isMinimalLine) Color.White else Color(0xFF374151)
+        else -> Color(0xFFA0A0AA)
     }
     val dockCursorBrush = SolidColor(if (isLightMode && opacityFraction >= 0.35f) Color.Black else Color.White)
+    val dockFontFamily = if (isNothingDot || isEditorialMono) FontFamily.Monospace else FontFamily.SansSerif
 
     val greeting = remember {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -312,259 +368,366 @@ fun SearchMorphingDock(
     val dockInteractionSource = remember { MutableInteractionSource() }
     val isDockPressed by dockInteractionSource.collectIsPressedAsState()
     val dockScale by animateFloatAsState(
-        targetValue = if (isDockPressed) 0.94f else 1f,
+        targetValue = if (isDockPressed && !isPreviewMode) 0.94f else 1f,
         animationSpec = Tessera.motion.springPress,
         label = "dock_press_scale"
     )
 
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val longPressDetector = if (!isPreviewMode && onLongPress != null) {
+        Modifier.pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val startPos = down.position
+                var longPressed = false
+                withTimeoutOrNull(longPressTimeout) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || change.changedToUpIgnoreConsumed()) break
+                        if ((change.position - startPos).getDistance() > touchSlop) break
+                    }
+                    null
+                } ?: run {
+                    // Timeout atingido sem soltar e sem arrastar -> Long Press!
+                    longPressed = true
+                    currentOnLongPress?.invoke()
+                }
+                if (longPressed) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                }
+            }
+        }
+    } else Modifier
+
+    val dockHeight = if (isPreviewMode) 48.dp else 54.dp
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 12.dp),
+            .then(if (isPreviewMode) Modifier else Modifier.padding(bottom = 12.dp))
+            .then(longPressDetector),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.Center,
+            modifier = if (isPreviewMode) Modifier.fillMaxWidth() else Modifier
         ) {
             // Container Central da Doca com Morphing Contínuo e Aura de Blur
             Box(
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
+                modifier = if (isPreviewMode) {
+                    if (isSplit) Modifier.weight(1f) else Modifier.fillMaxWidth()
+                } else Modifier
             ) {
                 // Aura de Blur Óptico Fosco (Backing Frosted Glass Blur)
+                if (!isMinimalLine && !isPreviewMode) {
+                    Box(
+                        modifier = Modifier
+                            .width(animatedWidth + 8.dp)
+                            .height(58.dp)
+                            .graphicsLayer {
+                                scaleX = dockScale
+                                scaleY = dockScale
+                            }
+                            .blur(radius = 16.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            .background(
+                                color = when {
+                                    isAccentGlow -> resolvedAccent.copy(alpha = 0.22f * opacityFraction)
+                                    isLightMode -> Color.White.copy(alpha = 0.50f * opacityFraction)
+                                    else -> Color.Black.copy(alpha = 0.75f * opacityFraction)
+                                },
+                                shape = dockShape
+                            )
+                    )
+                }
+
                 Box(
                     modifier = Modifier
-                        .width(animatedWidth + 8.dp)
-                        .height(58.dp)
+                        .then(if (isPreviewMode) Modifier.fillMaxWidth() else Modifier.width(animatedWidth))
+                        .height(dockHeight)
                         .graphicsLayer {
                             scaleX = dockScale
                             scaleY = dockScale
                         }
-                        .blur(radius = 16.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        .background(
-                            color = if (isLightMode) {
-                                Color.White.copy(alpha = 0.50f * opacityFraction)
-                            } else {
-                                Color.Black.copy(alpha = 0.75f * opacityFraction)
-                            },
-                            shape = dockShape
+                        .then(
+                            if (shadowElevation > 0.dp && !isPreviewMode) {
+                                Modifier.shadow(
+                                    elevation = shadowElevation,
+                                    shape = dockShape,
+                                    ambientColor = shadowAmbientColor,
+                                    spotColor = shadowSpotColor
+                                )
+                            } else Modifier
                         )
-                )
-
-                Box(
-                    modifier = Modifier
-                        .width(animatedWidth)
-                        .height(54.dp)
-                    .graphicsLayer {
-                        scaleX = dockScale
-                        scaleY = dockScale
-                    }
-                    .shadow(
-                        elevation = shadowElevation,
-                        shape = dockShape,
-                        ambientColor = shadowAmbientColor,
-                        spotColor = shadowSpotColor
-                    )
-                    .clip(dockShape)
-                    .then(dockBgModifier)
-                    .border(dockBorder, dockShape)
-                    .then(
-                        if (!isExpanded) {
-                            Modifier.clickable(
-                                interactionSource = dockInteractionSource,
-                                indication = null,
-                                onClick = onExpandClick
-                            )
-                        } else Modifier
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                // Brilho especular curvado estilo Vidro Líquido Apple (Apple Liquid Glass Curvature Sheen)
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
                         .clip(dockShape)
-                        .background(
-                            if (shouldUseLiquidGlass) {
-                                appleLiquidGlassSheenBrush(isLightMode = isLightMode, alphaFactor = opacityFraction)
-                            } else {
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = if (isLightMode) 0.22f else 0.08f),
-                                        Color.Transparent
+                        .then(dockBgModifier)
+                        .then(if (dockBorder != null) Modifier.border(dockBorder, dockShape) else Modifier)
+                        .drawBehind {
+                            if (isMinimalLine) {
+                                val lineY = size.height - 1.dp.toPx()
+                                drawLine(
+                                    color = if (hasCustomAccent) resolvedAccent.copy(alpha = 0.85f)
+                                    else dockTextPrimary.copy(alpha = 0.35f),
+                                    start = Offset(4.dp.toPx(), lineY),
+                                    end = Offset(size.width - 4.dp.toPx(), lineY),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            } else if (isNothingDot) {
+                                val strokePx = 1.2.dp.toPx()
+                                val radiusPx = 16.dp.toPx()
+                                drawRoundRect(
+                                    color = if (isLightMode) Color(0x551C1917) else Color(0x55FFFFFF),
+                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                    style = Stroke(
+                                        width = strokePx,
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
                                     )
                                 )
                             }
-                        )
-                )
-
-                // Micro-borda de luz pura especular no topo (Apple Chamfer Rim Light)
-                if (shouldUseLiquidGlass) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .align(Alignment.TopCenter)
-                            .padding(horizontal = 10.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        Color.White.copy(alpha = if (isLightMode) 0.50f * opacityFraction else 0.28f * opacityFraction),
-                                        Color.White.copy(alpha = if (isLightMode) 0.80f * opacityFraction else 0.45f * opacityFraction),
-                                        Color.White.copy(alpha = if (isLightMode) 0.50f * opacityFraction else 0.28f * opacityFraction),
-                                        Color.Transparent
-                                    )
+                        }
+                        .then(
+                            if (!isExpanded && !isPreviewMode) {
+                                Modifier.clickable(
+                                    interactionSource = dockInteractionSource,
+                                    indication = null,
+                                    onClick = onExpandClick
                                 )
-                            )
-                    )
-                }
-
-                // 1. Modo Lupa Inativa: Ícone Moderno sem círculo interior redundante
-                if (expandProgress < 0.25f) {
-                    val lensInteraction = remember { MutableInteractionSource() }
-                    val isLensPressed by lensInteraction.collectIsPressedAsState()
-                    val lensScale by animateFloatAsState(
-                        targetValue = if (isLensPressed) 0.90f else 1f,
-                        animationSpec = Tessera.motion.springPress,
-                        label = "lens_press_scale"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .graphicsLayer {
-                                alpha = 1f - (expandProgress * 4f).coerceIn(0f, 1f)
-                                scaleX = lensScale
-                                scaleY = lensScale
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ModernSearchIcon(
-                            tint = if (isLightMode) dockTextPrimary else Color.White,
-                            modifier = Modifier.size(22.dp)
+                            } else Modifier
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Brilho especular curvado estilo Vidro Líquido Apple
+                    if (!isMinimalLine && !isEditorialMono && !isNothingDot) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(dockShape)
+                                .background(
+                                    if (shouldUseLiquidGlass) {
+                                        appleLiquidGlassSheenBrush(isLightMode = isLightMode, alphaFactor = opacityFraction)
+                                    } else {
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = if (isLightMode) 0.22f else 0.08f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    }
+                                )
                         )
                     }
-                }
 
-                // 2. Modo Expandido: Linha de Busca Completa com Lupa
-                if (isExpanded || expandProgress > 0.05f) {
+                    // Micro-borda de luz pura especular no topo
+                    if (shouldUseLiquidGlass) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = 10.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = if (isLightMode) 0.50f * opacityFraction else 0.28f * opacityFraction),
+                                            Color.White.copy(alpha = if (isLightMode) 0.80f * opacityFraction else 0.45f * opacityFraction),
+                                            Color.White.copy(alpha = if (isLightMode) 0.50f * opacityFraction else 0.28f * opacityFraction),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                    }
+
+                    // 1. Modo Lupa Inativa
+                    if (expandProgress < 0.25f && !isPreviewMode) {
+                        val lensInteraction = remember { MutableInteractionSource() }
+                        val isLensPressed by lensInteraction.collectIsPressedAsState()
+                        val lensScale by animateFloatAsState(
+                            targetValue = if (isLensPressed) 0.90f else 1f,
+                            animationSpec = Tessera.motion.springPress,
+                            label = "lens_press_scale"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .graphicsLayer {
+                                    alpha = 1f - (expandProgress * 4f).coerceIn(0f, 1f)
+                                    scaleX = lensScale
+                                    scaleY = lensScale
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ModernSearchIcon(
+                                tint = if (isAccentGlow) resolvedAccent else if (isLightMode) dockTextPrimary else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    // 2. Modo Expandido: Linha de Busca Completa com Lupa
+                    if (isExpanded || expandProgress > 0.05f || isPreviewMode) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = if (isMinimalLine) 6.dp else 16.dp)
                             .graphicsLayer {
-                                alpha = ((expandProgress - 0.05f) / 0.95f).coerceIn(0f, 1f)
+                                alpha = if (isPreviewMode) 1f else ((expandProgress - 0.05f) / 0.95f).coerceIn(0f, 1f)
                             }
                     ) {
+                        if (isNothingDot) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(resolvedAccent)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
                         // Lupa Moderna sem cápsula interior
                         ModernSearchIcon(
-                            tint = if (shouldUseLiquidGlass) {
-                                if (isLightMode) dockTextPrimary else Color.White.copy(alpha = 0.92f)
-                            } else dockIconTint,
+                            tint = when {
+                                isAccentGlow -> resolvedAccent
+                                shouldUseLiquidGlass -> if (isLightMode) dockTextPrimary else Color.White.copy(alpha = 0.92f)
+                                else -> dockIconTint
+                            },
                             modifier = Modifier
-                                .size(20.dp)
-                                .clickable(
-                                    interactionSource = dockInteractionSource,
-                                    indication = null,
-                                    onClick = {
-                                        focusRequester.requestFocus()
-                                        onExpandClick()
-                                    }
+                                .size(if (isPreviewMode) 18.dp else 20.dp)
+                                .then(
+                                    if (!isPreviewMode) {
+                                        Modifier.clickable(
+                                            interactionSource = dockInteractionSource,
+                                            indication = null,
+                                            onClick = {
+                                                focusRequester.requestFocus()
+                                                onExpandClick()
+                                            }
+                                        )
+                                    } else Modifier
                                 )
                         )
 
                         Spacer(modifier = Modifier.width(12.dp))
 
-                        BasicTextField(
-                            value = textFieldValue,
-                            onValueChange = { newTfv ->
-                                textFieldValue = newTfv
-                                if (newTfv.text != searchQuery) {
-                                    onQueryChange(newTfv.text)
-                                }
-                            },
-                            textStyle = TextStyle(
-                                color = dockTextPrimary,
-                                fontSize = 16.sp,
-                                fontFamily = FontFamily.SansSerif
-                            ),
-                            cursorBrush = dockCursorBrush,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                    onSearchSubmit(textFieldValue.text)
-                                }
-                            ),
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier.fillMaxHeight(),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = placeholderText,
-                                            color = dockPlaceholderColor,
-                                            fontSize = 15.sp,
-                                            fontFamily = FontFamily.SansSerif
-                                        )
+                        if (isPreviewMode) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = placeholderText,
+                                    color = dockPlaceholderColor,
+                                    fontSize = 14.sp,
+                                    fontFamily = dockFontFamily,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            BasicTextField(
+                                value = textFieldValue,
+                                onValueChange = { newTfv ->
+                                    textFieldValue = newTfv
+                                    if (newTfv.text != searchQuery) {
+                                        onQueryChange(newTfv.text)
                                     }
-                                    innerTextField()
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .focusRequester(focusRequester)
-                        )
+                                },
+                                textStyle = TextStyle(
+                                    color = dockTextPrimary,
+                                    fontSize = 16.sp,
+                                    fontFamily = dockFontFamily
+                                ),
+                                cursorBrush = dockCursorBrush,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        onSearchSubmit(textFieldValue.text)
+                                    }
+                                ),
+                                decorationBox = { innerTextField ->
+                                    Box(
+                                        modifier = Modifier.fillMaxHeight(),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = placeholderText,
+                                                color = dockPlaceholderColor,
+                                                fontSize = 15.sp,
+                                                fontFamily = dockFontFamily
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .focusRequester(focusRequester)
+                            )
+                        }
 
                         // Ações Dinâmicas da Barra
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.End
                         ) {
-                            AnimatedVisibility(
-                                visible = searchQuery.isNotEmpty(),
-                                enter = fadeIn(animationSpec = tween(150)) + scaleIn(),
-                                exit = fadeOut(animationSpec = tween(120)) + scaleOut()
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { onQueryChange("") }
-                                        ),
-                                    contentAlignment = Alignment.Center
+                            if (!isPreviewMode) {
+                                AnimatedVisibility(
+                                    visible = searchQuery.isNotEmpty(),
+                                    enter = fadeIn(animationSpec = tween(150)) + scaleIn(),
+                                    exit = fadeOut(animationSpec = tween(120)) + scaleOut()
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(30.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                if (isLightMode) Color(0x12000000)
-                                                else Color(0x1FFFFFFF)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { onQueryChange("") }
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Limpar busca",
-                                            tint = dockTextPrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isLightMode) Color(0x12000000)
+                                                    else Color(0x1FFFFFFF)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Limpar busca",
+                                                tint = dockTextPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            if (searchQuery.isEmpty()) {
-                                if (showAiAssistant) {
+                            if (searchQuery.isEmpty() || isPreviewMode) {
+                                if (showAiAssistant && !isPreviewMode) {
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
@@ -585,19 +748,33 @@ fun SearchMorphingDock(
                                     }
                                 }
 
+                                if (isFloatingGlass) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(resolvedAccent)
+                                    )
+                                }
+
                                 if (!isSplit) {
                                     Box(
                                         modifier = Modifier
-                                            .size(48.dp)
+                                            .size(if (isPreviewMode) 36.dp else 48.dp)
                                             .clip(CircleShape)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = {
-                                                    keyboardController?.hide()
-                                                    focusManager.clearFocus()
-                                                    onOpenSettings()
-                                                }
+                                            .then(
+                                                if (!isPreviewMode) {
+                                                    Modifier.clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {
+                                                            keyboardController?.hide()
+                                                            focusManager.clearFocus()
+                                                            onOpenSettings()
+                                                        }
+                                                    )
+                                                } else Modifier
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -605,7 +782,7 @@ fun SearchMorphingDock(
                                             imageVector = Icons.Outlined.Settings,
                                             contentDescription = "Abrir configurações",
                                             tint = dockGearTint,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(if (isPreviewMode) 18.dp else 20.dp)
                                         )
                                     }
                                 }
@@ -619,105 +796,116 @@ fun SearchMorphingDock(
             // Botão de Engrenagem Separado nos modos Split
             if (isSplit) {
                 AnimatedVisibility(
-                    visible = isExpanded,
+                    visible = isExpanded || isPreviewMode,
                     enter = fadeIn(tween(180)) + scaleIn(),
                     exit = fadeOut(tween(120)) + scaleOut()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(if (isPreviewMode) 8.dp else 10.dp))
 
                         val settingsInteractionSource = remember { MutableInteractionSource() }
                         val isSettingsPressed by settingsInteractionSource.collectIsPressedAsState()
                         val settingsScale by animateFloatAsState(
-                            targetValue = if (isSettingsPressed) 0.94f else 1f,
+                            targetValue = if (isSettingsPressed && !isPreviewMode) 0.94f else 1f,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = 380f
                             ),
                             label = "settings_press_scale"
                         )
+                        val splitButtonSize = if (isPreviewMode) 46.dp else 50.dp
 
                         Box(
                             contentAlignment = Alignment.Center
                         ) {
-                            // Aura de Blur Óptico Fosco atrás do botão de engrenagem
+                            if (!isPreviewMode) {
+                                // Aura de Blur Óptico Fosco atrás do botão de engrenagem
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .graphicsLayer {
+                                            scaleX = settingsScale
+                                            scaleY = settingsScale
+                                        }
+                                        .blur(radius = 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                        .background(
+                                            color = if (isLightMode) {
+                                                Color.White.copy(alpha = 0.50f * opacityFraction)
+                                            } else {
+                                                Color.Black.copy(alpha = 0.75f * opacityFraction)
+                                            },
+                                            shape = buttonShape
+                                        )
+                                )
+                            }
+
                             Box(
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(splitButtonSize)
                                     .graphicsLayer {
                                         scaleX = settingsScale
                                         scaleY = settingsScale
                                     }
-                                    .blur(radius = 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                                    .background(
-                                        color = if (isLightMode) {
-                                            Color.White.copy(alpha = 0.50f * opacityFraction)
-                                        } else {
-                                            Color.Black.copy(alpha = 0.75f * opacityFraction)
-                                        },
-                                        shape = buttonShape
-                                    )
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .size(50.dp)
-                                .graphicsLayer {
-                                    scaleX = settingsScale
-                                    scaleY = settingsScale
-                                }
-                                .shadow(
-                                    elevation = shadowElevation,
-                                    shape = buttonShape,
-                                    ambientColor = shadowAmbientColor,
-                                    spotColor = shadowSpotColor
-                                )
-                                .clip(buttonShape)
-                                .then(dockBgModifier)
-                                .border(dockBorder, buttonShape)
-                                .clickable(
-                                    interactionSource = settingsInteractionSource,
-                                    indication = null,
-                                    onClick = {
-                                        keyboardController?.hide()
-                                        focusManager.clearFocus()
-                                        onOpenSettings()
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            // Brilho especular curvado estilo Vidro Líquido Apple
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .clip(buttonShape)
-                                    .background(
-                                        if (shouldUseLiquidGlass) {
-                                            appleLiquidGlassSheenBrush(isLightMode = isLightMode, alphaFactor = opacityFraction)
-                                        } else {
-                                            Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color.White.copy(alpha = if (isLightMode) 0.22f else 0.08f),
-                                                    Color.Transparent
-                                                )
+                                    .then(
+                                        if (!isPreviewMode && shadowElevation > 0.dp) {
+                                            Modifier.shadow(
+                                                elevation = shadowElevation,
+                                                shape = buttonShape,
+                                                ambientColor = shadowAmbientColor,
+                                                spotColor = shadowSpotColor
                                             )
-                                        }
+                                        } else Modifier
                                     )
-                            )
+                                    .clip(buttonShape)
+                                    .then(dockBgModifier)
+                                    .then(if (dockBorder != null) Modifier.border(dockBorder, buttonShape) else Modifier)
+                                    .then(
+                                        if (!isPreviewMode) {
+                                            Modifier.clickable(
+                                                interactionSource = settingsInteractionSource,
+                                                indication = null,
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    focusManager.clearFocus()
+                                                    onOpenSettings()
+                                                }
+                                            )
+                                        } else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Brilho especular curvado estilo Vidro Líquido Apple
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(buttonShape)
+                                        .background(
+                                            if (shouldUseLiquidGlass) {
+                                                appleLiquidGlassSheenBrush(isLightMode = isLightMode, alphaFactor = opacityFraction)
+                                            } else {
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.White.copy(alpha = if (isLightMode) 0.22f else 0.08f),
+                                                        Color.Transparent
+                                                    )
+                                                )
+                                            }
+                                        )
+                                )
 
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "Configurações",
-                                tint = dockGearTint,
-                                modifier = Modifier.size(22.dp)
-                            )
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Configurações",
+                                    tint = dockGearTint,
+                                    modifier = Modifier.size(if (isPreviewMode) 19.dp else 22.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
 }
 
 /**

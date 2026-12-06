@@ -113,7 +113,11 @@ fun FoldersScreen(
     var isCreatingFolder by remember { mutableStateOf(false) }
     val isLight = uiState.isLightMode
 
-    val allApps = (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
+    val allApps = remember(uiState.allInstalledApps, uiState.appsState) {
+        uiState.allInstalledApps.ifEmpty {
+            (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
+        }
+    }
 
     val screenBg = if (isLight) LightBackground else DarkBackground
     val cardBg = if (isLight) LightCardBackground else Color(0xFF0F0F12)
@@ -307,14 +311,24 @@ fun FoldersScreen(
                                         color = secondaryTextColor
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Remover",
-                                    tint = if (isLight) Color(0xFFB91C1C) else Color(0xFFCF6679),
+                                Box(
                                     modifier = Modifier
-                                        .size(20.dp)
-                                        .clickable { viewModel.requirePro("Pastas de Apps") { viewModel.removeFolder(folder.id) } }
-                                )
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { viewModel.requirePro("Pastas de Apps") { viewModel.removeFolder(folder.id) } }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover",
+                                        tint = if (isLight) Color(0xFFB91C1C) else Color(0xFFCF6679),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                             if (index < uiState.appFolders.size - 1) {
                                 HorizontalDivider(color = dividerColor, thickness = 1.dp)

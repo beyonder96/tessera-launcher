@@ -36,6 +36,7 @@ class SearchAndDrawerDelegate(
         selectedCategory: AppCategory,
         isAutoLaunchEnabled: Boolean,
         matchingSettingsCount: Int,
+        matchingFoldersCount: Int = 0,
         categoryClassifier: ((AppInfo) -> AppCategory)? = null
     ): FilterResult {
         val trimmed = query.trim()
@@ -96,7 +97,8 @@ class SearchAndDrawerDelegate(
             trimmed.isNotEmpty() &&
             filtered.size == 1 &&
             !singleResultIsFuzzyOnly &&
-            matchingSettingsCount == 0
+            matchingSettingsCount == 0 &&
+            matchingFoldersCount == 0
         ) {
             filtered.first()
         } else {

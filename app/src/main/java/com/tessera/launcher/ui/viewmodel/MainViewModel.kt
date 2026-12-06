@@ -45,6 +45,7 @@ import com.tessera.launcher.ui.viewmodel.delegates.GestureFallbackResolver
 import com.tessera.launcher.ui.components.MathEvaluator
 import com.tessera.launcher.ui.components.NoteTask
 import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.search.SearchBarStyleCatalog
 import com.tessera.launcher.ui.state.AppFolder
 import com.tessera.launcher.ui.state.AppUpdateProgressState
 import com.tessera.launcher.ui.state.AppUpdateStage
@@ -242,6 +243,7 @@ class MainViewModel(
             isExactSearchEnabled = preferences.isExactSearchEnabled(),
             isAppShortcutsEnabled = preferences.isAppShortcutsEnabled(),
             isWebSearchEnabled = preferences.isWebSearchEnabled(),
+            isSettingsSearchEnabled = preferences.isSettingsSearchEnabled(),
             isContactsSearchEnabled = preferences.isContactsSearchEnabled(),
             isCalculatorCardEnabled = preferences.isCalculatorCardEnabled(),
             isDinoWidgetEnabled = preferences.isDinoWidgetEnabled(),
@@ -748,6 +750,7 @@ class MainViewModel(
                 searchQuery = "",
                 calculatorResult = null,
                 matchingContacts = emptyList(),
+                matchingSettings = emptyList(),
                 aiSearchResponse = null,
                 aiSearchError = null,
                 isAiSearchLoading = false,
@@ -963,11 +966,13 @@ class MainViewModel(
             _uiState.value.hasContactsPermission &&
             contactsQuery.isNotBlank()
 
-        val settingsMatches = searchAndDrawerDelegate.searchSettingsShortcuts(
-            query = query,
-            includeAi = _uiState.value.isMasterAccess,
-            isCommandQuery = isOtherCommand || isContactsCommand
-        )
+        val settingsMatches = if (_uiState.value.isSettingsSearchEnabled) {
+            searchAndDrawerDelegate.searchSettingsShortcuts(
+                query = query,
+                includeAi = _uiState.value.isMasterAccess,
+                isCommandQuery = isOtherCommand || isContactsCommand
+            )
+        } else emptyList()
 
         contactsSearchJob?.cancel()
         if (!shouldSearchContacts) {
@@ -1027,6 +1032,12 @@ class MainViewModel(
     private fun applyFilter(query: String) {
         autoLaunchJob?.cancel()
         val snapshot = _uiState.value
+        val normalizedQuery = AppInfo.normalize(query.trim())
+        val matchingFoldersCount = if (normalizedQuery.isNotEmpty()) {
+            snapshot.appFolders.count { AppInfo.normalize(it.name).contains(normalizedQuery) }
+        } else {
+            0
+        }
         val result = searchAndDrawerDelegate.filterApps(
             allApps = allApps,
             query = query,
@@ -1039,6 +1050,7 @@ class MainViewModel(
             selectedCategory = snapshot.selectedAppCategory,
             isAutoLaunchEnabled = snapshot.isAutoLaunchEnabled,
             matchingSettingsCount = snapshot.matchingSettings.size,
+            matchingFoldersCount = matchingFoldersCount,
             categoryClassifier = { categoryClassifier.classifyApp(it) }
         )
 
@@ -1313,6 +1325,21 @@ class MainViewModel(
     fun setWebSearchEnabled(enabled: Boolean) {
         preferences.setWebSearchEnabled(enabled)
         _uiState.update { it.copy(isWebSearchEnabled = enabled) }
+    }
+
+    fun setSettingsSearchEnabled(enabled: Boolean) {
+        preferences.setSettingsSearchEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                isSettingsSearchEnabled = enabled,
+                matchingSettings = if (enabled) it.matchingSettings else emptyList()
+            )
+        }
+        if (enabled && _uiState.value.searchQuery.isNotBlank()) {
+            onSearchQueryChange(_uiState.value.searchQuery)
+        } else {
+            applyFilter(_uiState.value.searchQuery)
+        }
     }
 
     fun setContactsSearchEnabled(enabled: Boolean) {
@@ -1706,18 +1733,22 @@ class MainViewModel(
 
     // Gestão de Pastas
     fun createFolder(name: String, appPackages: List<String> = emptyList()) {
+        val safeName = name.replace(":::", " ").replace(";;;", " ").trim()
+        if (safeName.isEmpty()) return
         val current = _uiState.value.appFolders.toMutableList()
         val nextId = (current.maxOfOrNull { it.id } ?: 0L) + 1L
-        current.add(AppFolder(id = nextId, name = name, packageNames = appPackages))
+        current.add(AppFolder(id = nextId, name = safeName, packageNames = appPackages.distinct()))
         preferences.setFoldersRaw(serializeFolders(current))
         _uiState.update { it.copy(appFolders = current) }
     }
 
     fun updateFolder(id: Long, name: String, appPackages: List<String>) {
+        val safeName = name.replace(":::", " ").replace(";;;", " ").trim()
+        if (safeName.isEmpty()) return
         val current = _uiState.value.appFolders.toMutableList()
         val index = current.indexOfFirst { it.id == id }
         if (index != -1) {
-            current[index] = current[index].copy(name = name, packageNames = appPackages)
+            current[index] = current[index].copy(name = safeName, packageNames = appPackages.distinct())
             preferences.setFoldersRaw(serializeFolders(current))
             _uiState.update { it.copy(appFolders = current) }
         }
@@ -2062,8 +2093,17 @@ class MainViewModel(
 
     // Customização Avançada
     fun setSearchBarStyle(style: String) {
-        preferences.setSearchBarStyle(style)
-        _uiState.update { it.copy(searchBarStyle = style) }
+        val normalized = SearchBarStyleCatalog.normalize(style)
+        val option = SearchBarStyleCatalog.find(normalized)
+        val apply = {
+            preferences.setSearchBarStyle(normalized)
+            _uiState.update { it.copy(searchBarStyle = normalized) }
+        }
+        if (option?.isPro == true) {
+            requirePro("Barra ${option.title}", apply)
+        } else {
+            apply()
+        }
     }
 
     fun setSearchBarTextType(type: String) {
@@ -2830,6 +2870,7 @@ class MainViewModel(
                 isExactSearchEnabled = preferences.isExactSearchEnabled(),
                 isAppShortcutsEnabled = preferences.isAppShortcutsEnabled(),
                 isWebSearchEnabled = preferences.isWebSearchEnabled(),
+                isSettingsSearchEnabled = preferences.isSettingsSearchEnabled(),
                 isContactsSearchEnabled = preferences.isContactsSearchEnabled(),
                 isCalculatorCardEnabled = preferences.isCalculatorCardEnabled(),
                 isDinoWidgetEnabled = preferences.isDinoWidgetEnabled(),

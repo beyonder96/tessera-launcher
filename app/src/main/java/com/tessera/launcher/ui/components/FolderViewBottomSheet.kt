@@ -57,6 +57,11 @@ import com.tessera.launcher.data.model.AppInfo
 import com.tessera.launcher.ui.state.AppFolder
 import com.tessera.launcher.ui.theme.AmoledBlack
 import com.tessera.launcher.ui.theme.DarkSurface
+import com.tessera.launcher.ui.theme.LightBackground
+import com.tessera.launcher.ui.theme.LightCardBackground
+import com.tessera.launcher.ui.theme.LightCardBorder
+import com.tessera.launcher.ui.theme.LightTextPrimary
+import com.tessera.launcher.ui.theme.LightTextSecondary
 import com.tessera.launcher.ui.theme.TextPrimary
 import com.tessera.launcher.ui.theme.TextSecondary
 import com.tessera.launcher.ui.theme.TextTertiary
@@ -83,6 +88,7 @@ fun FolderViewBottomSheet(
     onAppLongClick: (AppInfo) -> Unit,
     onDismiss: () -> Unit,
     isAmoledMode: Boolean = false,
+    isLightMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -95,7 +101,17 @@ fun FolderViewBottomSheet(
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
 
-    val containerBg = if (isAmoledMode) AmoledBlack else DarkSurface
+    val containerBg = when {
+        isLightMode -> LightBackground
+        isAmoledMode -> AmoledBlack
+        else -> DarkSurface
+    }
+    val tileBg = if (isLightMode) LightCardBackground else Color(0xFF1B1B22)
+    val tileBorder = if (isLightMode) LightCardBorder else Color(0xFF282834)
+    val closeBg = if (isLightMode) Color(0xFFE8E4D8) else Color(0xFF191920)
+    val primaryText = if (isLightMode) LightTextPrimary else TextPrimary
+    val secondaryText = if (isLightMode) LightTextSecondary else TextSecondary
+    val tertiaryText = if (isLightMode) Color(0xFF78716C) else TextTertiary
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -107,7 +123,7 @@ fun FolderViewBottomSheet(
                     .padding(vertical = 12.dp)
                     .size(width = 40.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF33333E))
+                    .background(if (isLightMode) Color(0xFFDDD8CB) else Color(0xFF33333E))
             )
         },
         modifier = modifier
@@ -130,14 +146,14 @@ fun FolderViewBottomSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1B1B22))
-                        .border(BorderStroke(1.dp, Color(0xFF282834)), RoundedCornerShape(14.dp)),
+                        .background(tileBg)
+                        .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Folder,
                         contentDescription = null,
-                        tint = TextPrimary,
+                        tint = primaryText,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -151,7 +167,7 @@ fun FolderViewBottomSheet(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = TextPrimary,
+                        color = primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -159,7 +175,7 @@ fun FolderViewBottomSheet(
                     Text(
                         text = if (folderApps.size == 1) "1 aplicativo" else "${folderApps.size} aplicativos",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = TextSecondary
+                        color = secondaryText
                     )
                 }
 
@@ -167,7 +183,7 @@ fun FolderViewBottomSheet(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF191920))
+                        .background(closeBg)
                         .combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -178,7 +194,7 @@ fun FolderViewBottomSheet(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Fechar",
-                        tint = TextSecondary,
+                        tint = secondaryText,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -194,7 +210,7 @@ fun FolderViewBottomSheet(
                     Text(
                         text = "Nenhum aplicativo nesta pasta.",
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = TextTertiary,
+                        color = tertiaryText,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -237,8 +253,8 @@ fun FolderViewBottomSheet(
                                 modifier = Modifier
                                     .size(54.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF1B1B22))
-                                    .border(BorderStroke(1.dp, Color(0xFF282834)), RoundedCornerShape(16.dp)),
+                                    .background(tileBg)
+                                    .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(16.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (imageBitmap != null) {
@@ -251,7 +267,7 @@ fun FolderViewBottomSheet(
                                 } else {
                                     Text(
                                         text = app.firstLetter.toString(),
-                                        color = TextPrimary,
+                                        color = primaryText,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 18.sp
                                     )
@@ -266,7 +282,7 @@ fun FolderViewBottomSheet(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
-                                color = TextPrimary,
+                                color = primaryText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center

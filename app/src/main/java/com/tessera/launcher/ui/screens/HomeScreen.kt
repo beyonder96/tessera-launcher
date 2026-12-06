@@ -145,6 +145,9 @@ import com.tessera.launcher.ui.components.CalculatorCard
 import com.tessera.launcher.ui.components.EditorialClockWidget
 import com.tessera.launcher.ui.components.clock.HomeClockCatalog
 import com.tessera.launcher.ui.components.clock.HomeClockPreviewOverlay
+import com.tessera.launcher.ui.components.search.SearchBarPreviewOverlay
+import com.tessera.launcher.ui.components.search.SearchBarStyleCatalog
+import com.tessera.launcher.ui.components.DrawerFoldersSection
 import com.tessera.launcher.ui.components.FolderSearchCard
 import com.tessera.launcher.ui.components.LocalLateralPanelProgress
 import com.tessera.launcher.ui.components.ModernWidgetPickerBottomSheet
@@ -360,9 +363,10 @@ fun HomeScreen(
     var isNotesTasksOpen by remember { mutableStateOf(false) }
     var folderToView by remember { mutableStateOf<AppFolder?>(null) }
     var isClockPreviewOpen by rememberSaveable { mutableStateOf(false) }
+    var isSearchBarPreviewOpen by rememberSaveable { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    val canStartHomeGesture = !isClockPreviewOpen && HomeGestureMath.canStartHomeGesture(
+    val canStartHomeGesture = !isClockPreviewOpen && !isSearchBarPreviewOpen && HomeGestureMath.canStartHomeGesture(
         state = uiState,
         hasFolderOpen = folderToView != null,
         hasAppMenuOpen = selectedAppForMenu != null,
@@ -400,7 +404,13 @@ fun HomeScreen(
     val currentDoubleFingerTapEnabled by rememberUpdatedState(uiState.isDoubleFingerTapEnabled)
     val currentDoubleFingerTapAction by rememberUpdatedState(uiState.doubleFingerTapAction)
 
-    val allApps = (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
+    val allApps = remember(uiState.allInstalledApps, uiState.appsState, uiState.hiddenAppsPackages, uiState.isPinUnlocked) {
+        val base = uiState.allInstalledApps.ifEmpty {
+            (uiState.appsState as? AppsListState.Success)?.apps ?: emptyList()
+        }
+        if (uiState.isPinUnlocked || uiState.hiddenAppsPackages.isEmpty()) base
+        else base.filterNot { uiState.hiddenAppsPackages.contains(it.packageName) }
+    }
 
     PredictiveBackHandler(enabled = !isRestingHomeScreen) { progressFlow ->
         try {
@@ -474,12 +484,11 @@ fun HomeScreen(
         }
     }
 
-    // Redefinição de scroll para o início da lista (letra A) ao abrir a gaveta ou limpar a busca
+    // Redefinição de scroll para o topo da gaveta ao abrir ou limpar a busca
     val isAppsReady = uiState.appsState is AppsListState.Success
     LaunchedEffect(uiState.isDrawerOpen, uiState.searchQuery.isEmpty(), isAppsReady) {
         if (uiState.isDrawerOpen && uiState.searchQuery.isEmpty() && isAppsReady) {
-            val targetIndex = uiState.letterIndexMap['A'] ?: 0
-            listState.scrollToItem(targetIndex)
+            listState.scrollToItem(0)
         }
     }
 
@@ -496,13 +505,13 @@ fun HomeScreen(
         0.dp
     }
 
-    // Pasta correspondente à busca (se houver)
-    val matchingFolder = remember(uiState.searchQuery, uiState.appFolders) {
-        val query = uiState.searchQuery.trim().lowercase()
-        if (query.isNotEmpty()) {
-            uiState.appFolders.firstOrNull { it.name.lowercase().contains(query) }
+    // Pastas correspondentes à busca (se houver)
+    val matchingFolders = remember(uiState.searchQuery, uiState.appFolders) {
+        val normalizedQuery = AppInfo.normalize(uiState.searchQuery.trim())
+        if (normalizedQuery.isNotEmpty()) {
+            uiState.appFolders.filter { AppInfo.normalize(it.name).contains(normalizedQuery) }
         } else {
-            null
+            emptyList()
         }
     }
 
@@ -1032,8 +1041,8 @@ fun HomeScreen(
                                     uiState.omniSearchResult != null ||
                                     uiState.calculatorResult != null ||
                                     uiState.matchingContacts.isNotEmpty() ||
-                                    uiState.matchingSettings.isNotEmpty() ||
-                                    matchingFolder != null
+                                    (uiState.isSettingsSearchEnabled && uiState.searchQuery.isNotBlank() && uiState.matchingSettings.isNotEmpty()) ||
+                                    matchingFolders.isNotEmpty()
                                 ) {
                                       LazyColumn(
                                           state = listState,
@@ -1116,7 +1125,7 @@ fun HomeScreen(
                                         }
 
                                         // Atalhos Diretos de Configurações
-                                        if (uiState.calculatorResult == null && !isAiSearchActive && uiState.matchingSettings.isNotEmpty()) {
+                                        if (uiState.calculatorResult == null && !isAiSearchActive && uiState.isSettingsSearchEnabled && uiState.searchQuery.isNotBlank() && uiState.matchingSettings.isNotEmpty()) {
                                             item(key = "settings_matches_header_empty") {
                                                 Text(
                                                     text = "CONFIGURAÇÕES",
@@ -1144,16 +1153,17 @@ fun HomeScreen(
                                             }
                                         }
 
-                                        // Cartão de Pasta encontrada na busca
-                                        matchingFolder?.let { folder ->
-                                            item(key = "folder_card_${folder.id}") {
+                                        // Cartões de Pastas encontradas na busca
+                                        matchingFolders.forEach { folder ->
+                                            item(key = "folder_card_empty_${folder.id}_${folder.name}") {
                                                 FolderSearchCard(
                                                     folder = folder,
                                                     allApps = allApps,
                                                     onAppClick = { app -> viewModel.launchApp(app) },
                                                     onAppLongClick = { app -> selectedAppForMenu = app },
                                                     onFolderClick = { f -> folderToView = f },
-                                                    isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode
+                                                    isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
+                                                    isLightMode = uiState.isLightMode
                                                 )
                                             }
                                         }
@@ -1304,7 +1314,7 @@ fun HomeScreen(
                                 }
 
                                 // Atalhos Diretos de Configurações encontrados na busca
-                                if (!isCalcMode && !isContactsMode && uiState.matchingSettings.isNotEmpty()) {
+                                if (!isCalcMode && !isContactsMode && uiState.isSettingsSearchEnabled && uiState.searchQuery.isNotBlank() && uiState.matchingSettings.isNotEmpty()) {
                                     item(key = "settings_matches_header") {
                                         Text(
                                             text = "CONFIGURAÇÕES",
@@ -1332,21 +1342,34 @@ fun HomeScreen(
                                     }
                                 }
 
-                                // Cartão de Pasta encontrada na busca (Screenshot media_1788774600763.png)
+                                // Cartões de Pastas encontradas na busca
                                 if (!isCalcMode) {
-                                    matchingFolder?.let { folder ->
-                                         item(key = "folder_card_${folder.id}") {
-                                             FolderSearchCard(
-                                                 folder = folder,
-                                                 allApps = allApps,
-                                                 onAppClick = { app -> viewModel.launchApp(app) },
-                                                 onAppLongClick = { app -> selectedAppForMenu = app },
-                                                 onFolderClick = { f -> folderToView = f },
-                                                 isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode
-                                             )
-                                         }
-                                     }
-                                 }
+                                    matchingFolders.forEach { folder ->
+                                        item(key = "folder_card_${folder.id}_${folder.name}") {
+                                            FolderSearchCard(
+                                                folder = folder,
+                                                allApps = allApps,
+                                                onAppClick = { app -> viewModel.launchApp(app) },
+                                                onAppLongClick = { app -> selectedAppForMenu = app },
+                                                onFolderClick = { f -> folderToView = f },
+                                                isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
+                                                isLightMode = uiState.isLightMode
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val showDrawerFolders = !isCalcMode &&
+                                    !isContactsMode &&
+                                    uiState.searchQuery.isEmpty() &&
+                                    uiState.selectedAppCategory == com.tessera.launcher.data.model.AppCategory.ALL &&
+                                    uiState.appFolders.isNotEmpty()
+                                val showSuggestedApps = !isCalcMode &&
+                                    !isContactsMode &&
+                                    uiState.searchQuery.isEmpty() &&
+                                    uiState.selectedAppCategory == com.tessera.launcher.data.model.AppCategory.ALL &&
+                                    uiState.isSmartDockEnabled &&
+                                    uiState.predictedApps.isNotEmpty()
 
                                   // Aplicativos filtrados (ocultos em modo calculadora/contatos)
                                   if (!isCalcMode && !isContactsMode) {
@@ -1362,12 +1385,20 @@ fun HomeScreen(
                                               )
                                           }
                                       }
+                                      // Faixa de Pastas criadas para acesso direto na gaveta
+                                      if (showDrawerFolders) {
+                                          item(key = "drawer_folders_section") {
+                                              DrawerFoldersSection(
+                                                  folders = uiState.appFolders,
+                                                  allApps = allApps,
+                                                  onFolderClick = { f -> folderToView = f },
+                                                  isLightMode = uiState.isLightMode,
+                                                  isAmoledMode = uiState.isAmoledMode
+                                              )
+                                          }
+                                      }
                                       // Sugestões da IA no Topo da Gaveta (Estilo Niagara)
-                                      if (uiState.searchQuery.isEmpty() &&
-                                          uiState.selectedAppCategory == com.tessera.launcher.data.model.AppCategory.ALL &&
-                                          uiState.isSmartDockEnabled &&
-                                          uiState.predictedApps.isNotEmpty()
-                                      ) {
+                                      if (showSuggestedApps) {
                                           item(key = "ai_suggested_header") {
                                               Text(
                                                   text = "APPS SUGERIDOS",
@@ -1461,11 +1492,14 @@ fun HomeScreen(
 
                 // Indexador A-Z Niagara
                 if (uiState.appsState is AppsListState.Success && uiState.searchQuery.isEmpty()) {
+                    val drawerHeaderOffset = (if (uiState.isZenModeActive) 1 else 0) +
+                        (if (uiState.selectedAppCategory == com.tessera.launcher.data.model.AppCategory.ALL && uiState.appFolders.isNotEmpty()) 1 else 0) +
+                        (if (uiState.selectedAppCategory == com.tessera.launcher.data.model.AppCategory.ALL && uiState.isSmartDockEnabled && uiState.predictedApps.isNotEmpty()) 3 else 0)
                     AlphabetScroller(
                         availableLetters = uiState.availableLetters.toSet(),
                         accentColor = uiState.activeAccentColor,
                         onLetterSelected = { letter ->
-                            val targetIndex = uiState.letterIndexMap[letter] ?: run {
+                            val rawIndex = uiState.letterIndexMap[letter] ?: run {
                                 val alphabetIndex = Alphabet.indexOf(letter)
                                 if (alphabetIndex >= 0) {
                                     val nextLetter = Alphabet.drop(alphabetIndex + 1).firstOrNull { uiState.letterIndexMap.containsKey(it) }
@@ -1478,9 +1512,9 @@ fun HomeScreen(
                                     }
                                 } else null
                             }
-                            if (targetIndex != null) {
+                            if (rawIndex != null) {
                                 scope.launch {
-                                    listState.scrollToItem(targetIndex)
+                                    listState.scrollToItem(rawIndex + drawerHeaderOffset)
                                 }
                             }
                         },
@@ -1535,6 +1569,7 @@ fun HomeScreen(
                     )
                 }
 
+                val effectiveSearchBarStyle = SearchBarStyleCatalog.effective(uiState.searchBarStyle, uiState.hasProAccess)
                 SearchMorphingDock(
                     isExpanded = !uiState.isCollapseDockEnabled || uiState.isSearchExpanded || uiState.isDrawerOpen || uiState.searchQuery.isNotEmpty(),
                     searchQuery = uiState.searchQuery,
@@ -1548,7 +1583,7 @@ fun HomeScreen(
                         viewModel.openSettings()
                     },
                     focusRequester = focusRequester,
-                    searchBarStyle = uiState.searchBarStyle,
+                    searchBarStyle = effectiveSearchBarStyle,
                     searchBarTextType = uiState.searchBarTextType,
                     searchBarCustomText = uiState.searchBarCustomText,
                     currentTime = uiState.formattedTime,
@@ -1558,6 +1593,15 @@ fun HomeScreen(
                     searchBarOpacity = uiState.searchBarOpacity,
                     isGeminiGlowEnabled = uiState.isGeminiGlowEnabled && uiState.isMasterAccess,
                     showAiAssistant = uiState.isMasterAccess,
+                    accentColor = uiState.activeAccentColor,
+                    onLongPress = if (!uiState.isDrawerOpen && uiState.searchQuery.isEmpty()) {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            isSearchBarPreviewOpen = true
+                        }
+                    } else null,
                     onAiSearchClick = {
                         if (uiState.isMasterAccess) {
                             if (uiState.searchQuery.isBlank()) viewModel.onSearchQueryChange("@ai ") else viewModel.executeAiSearch()
@@ -1788,7 +1832,8 @@ fun HomeScreen(
                 onAppClick = { app -> viewModel.launchApp(app) },
                 onAppLongClick = { app -> selectedAppForMenu = app },
                 onDismiss = { folderToView = null },
-                isAmoledMode = uiState.isAmoledMode
+                isAmoledMode = uiState.isAmoledMode,
+                isLightMode = uiState.isLightMode
             )
         }
 
@@ -2213,6 +2258,24 @@ fun HomeScreen(
             onDismiss = { isClockPreviewOpen = false }
         )
 
+        // Modo Preview da Barra de Pesquisa na Home (ao pressionar e segurar a barra)
+        SearchBarPreviewOverlay(
+            isOpen = isSearchBarPreviewOpen && !uiState.isSettingsOpen && !uiState.isDrawerOpen && !uiState.isFeedOpen,
+            currentStyle = uiState.searchBarStyle,
+            searchBarTextType = uiState.searchBarTextType,
+            searchBarCustomText = uiState.searchBarCustomText,
+            currentTime = uiState.formattedTime,
+            isLiquidGlass = uiState.isLiquidGlassEnabled,
+            isAmoledMode = uiState.isAmoledMode,
+            isLightMode = uiState.isLightMode,
+            searchBarOpacity = uiState.searchBarOpacity,
+            accentColor = uiState.activeAccentColor,
+            hasProAccess = uiState.hasProAccess,
+            onApplyStyle = { viewModel.setSearchBarStyle(it) },
+            onRequirePro = { feat, onAllowed -> viewModel.requirePro(feat, onAllowed) },
+            onDismiss = { isSearchBarPreviewOpen = false }
+        )
+
         // Diálogo Freemium de Upgrade Pro
         uiState.proUpgradeFeatureName?.let { feat ->
             ProUpgradeDialog(
@@ -2221,6 +2284,7 @@ fun HomeScreen(
                 isLightMode = uiState.isLightMode,
                 onOpenLicenseScreen = {
                     isClockPreviewOpen = false
+                    isSearchBarPreviewOpen = false
                     viewModel.dismissProUpgradeDialog()
                     viewModel.openSettings()
                     viewModel.navigateToSettingsSubScreen(SettingsSubScreen.LICENSE)

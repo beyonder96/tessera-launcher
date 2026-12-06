@@ -74,6 +74,7 @@ import com.tessera.launcher.ui.components.clock.HomeClockCatalog
 import com.tessera.launcher.ui.components.IconPackBottomSheet
 import com.tessera.launcher.ui.components.IconShapeBottomSheet
 import com.tessera.launcher.ui.components.SearchBarStyleBottomSheet
+import com.tessera.launcher.ui.components.search.SearchBarStyleCatalog
 import com.tessera.launcher.ui.components.SearchBarTextBottomSheet
 import com.tessera.launcher.ui.components.SubscriptionMicroTag
 import com.tessera.launcher.ui.components.SubscriptionMicroTagLabel
@@ -123,7 +124,15 @@ fun CustomizationScreen(
         "style" -> {
             SearchBarStyleBottomSheet(
                 currentStyle = uiState.searchBarStyle,
+                searchBarTextType = uiState.searchBarTextType,
+                searchBarCustomText = uiState.searchBarCustomText,
+                currentTime = uiState.formattedTime,
+                isLiquidGlass = uiState.isLiquidGlassEnabled,
+                searchBarOpacity = uiState.searchBarOpacity,
+                accentColor = uiState.activeAccentColor,
+                hasProAccess = uiState.hasProAccess,
                 onSelectStyle = { viewModel.setSearchBarStyle(it) },
+                onRequirePro = { feat, onAllowed -> viewModel.requirePro(feat, onAllowed) },
                 onDismiss = { openModal = null },
                 isAmoled = uiState.isAmoledMode,
                 isLight = isLight
@@ -1017,19 +1026,11 @@ fun CustomizationScreen(
                     // Search Bar Style
                     CustomSettingsRow(
                         icon = Icons.Outlined.WebAsset,
-                        title = "Search Bar Style",
-                        subtitle = when (uiState.searchBarStyle) {
-                            "split_pill" -> "Split Pill (Separate Gear)"
-                            "pill" -> "Pill"
-                            "split_rounded" -> "Split Rounded"
-                            "rounded" -> "Rounded"
-                            "split_square" -> "Split Square"
-                            "square" -> "Square"
-                            else -> "Split Pill (Separate Gear)"
-                        },
-                        onClick = { viewModel.requirePro("Barra de Pesquisa") { openModal = "style" } },
+                        title = "Estilo da Barra de Pesquisa",
+                        subtitle = SearchBarStyleCatalog.find(uiState.searchBarStyle)?.title ?: "Split Pill",
+                        onClick = { openModal = "style" },
                         isLight = isLight,
-                        badgeTag = subTag,
+                        badgeTag = if (!uiState.hasProAccess) "FREE + PRO" else subTag,
                         isTrialTag = isTrialTag
                     )
 

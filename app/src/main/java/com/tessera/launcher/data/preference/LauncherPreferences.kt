@@ -46,6 +46,7 @@ class LauncherPreferences(context: Context) {
         private const val KEY_EXACT_APP_SEARCH = "exact_app_search"
         private const val KEY_SHOW_APP_SHORTCUTS = "show_app_shortcuts"
         private const val KEY_WEB_SEARCH_ENABLED = "web_search_enabled"
+        private const val KEY_SEARCH_SETTINGS_SHORTCUTS = "search_settings_shortcuts"
         private const val KEY_SEARCH_CONTACTS = "search_contacts"
         private const val KEY_CALCULATOR_CARD = "calculator_card"
         private const val KEY_WIDGET_DINO = "widget_dino"
@@ -339,6 +340,9 @@ class LauncherPreferences(context: Context) {
 
     fun isWebSearchEnabled(): Boolean = prefs.getBoolean(KEY_WEB_SEARCH_ENABLED, true)
     fun setWebSearchEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_WEB_SEARCH_ENABLED, enabled).apply()
+
+    fun isSettingsSearchEnabled(): Boolean = prefs.getBoolean(KEY_SEARCH_SETTINGS_SHORTCUTS, true)
+    fun setSettingsSearchEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SEARCH_SETTINGS_SHORTCUTS, enabled).apply()
 
     fun isContactsSearchEnabled(): Boolean = prefs.getBoolean(KEY_SEARCH_CONTACTS, false)
     fun setContactsSearchEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SEARCH_CONTACTS, enabled).apply()

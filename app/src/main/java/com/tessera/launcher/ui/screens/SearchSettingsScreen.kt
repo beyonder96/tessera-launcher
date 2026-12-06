@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VpnKey
@@ -310,6 +311,20 @@ fun SearchSettingsScreen(
                         subtitle = "Faça contas direto na barra de busca",
                         checked = uiState.isCalculatorCardEnabled,
                         onCheckedChange = { viewModel.setCalculatorCardEnabled(it) },
+                        isLight = isLight,
+                        iconBg = iconBg,
+                        primaryColor = primaryTextColor,
+                        secondaryColor = secondaryTextColor
+                    )
+
+                    HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+                    SearchToggleRow(
+                        icon = Icons.Outlined.Settings,
+                        title = "Atalhos de Configurações",
+                        subtitle = "Recomendar telas de configurações ao pesquisar.",
+                        checked = uiState.isSettingsSearchEnabled,
+                        onCheckedChange = { viewModel.setSettingsSearchEnabled(it) },
                         isLight = isLight,
                         iconBg = iconBg,
                         primaryColor = primaryTextColor,
