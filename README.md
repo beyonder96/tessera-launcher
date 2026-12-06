@@ -61,7 +61,17 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.6](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.6)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.7](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.7)
+
+### 🆕 Novidades na v4.3.7
+- 🔍 **Barra de Pesquisa (Free & Pro + Preview):**
+  - 6 estilos gratuitos (`Split Pill`, `Pill`, `Split Rounded`, `Rounded`, `Split Square`, `Square`) e 5 novos estilos Pro (`Linha Minimal`, `Vidro Flutuante`, `Dot Matrix`, `Editorial Mono`, `Neon Edge`).
+  - Galeria com preview ao vivo nas Configurações e modo preview direto na Home ao pressionar e segurar a barra de pesquisa.
+- 📁 **Correção e Melhoria de Pastas:**
+  - Pastas agora exibem todos os aplicativos corretamente na busca e no modal, além de aparecerem em uma faixa dedicada no topo da gaveta de apps.
+  - Suporte ao modo claro e proteção contra auto-launch sobre pastas correspondentes.
+- ⚙️ **Atalhos de Configurações na Busca:**
+  - Nova opção em *Busca → Atalhos de Configurações* para habilitar ou desabilitar recomendações de telas de configurações, e limpeza correta ao fechar a busca.
 
 ### 🆕 Novidades na v4.3.6
 - ✨ **Springy Input no Onboarding (120Hz):**
