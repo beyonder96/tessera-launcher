@@ -187,7 +187,7 @@ fun SearchExternalActions(
                                 }
 
                                 Text(
-                                    text = if (provider.equals("GEMINI", true)) "CENTRAL DA IA • GEMINI 2.5 FLASH" else "CENTRAL DA IA • GROQ LLAMA 3.3",
+                                    text = if (provider.equals("GEMINI", true)) "CENTRAL DA IA • GEMINI 3.5 FLASH-LITE" else "CENTRAL DA IA • GROQ LLAMA 3.3",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.9.sp,

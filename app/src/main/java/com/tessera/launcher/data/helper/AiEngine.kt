@@ -25,8 +25,16 @@ class AiEngine {
         private const val TAG = "AiEngine"
         private const val GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
         private const val GROQ_MODELS_ENDPOINT = "https://api.groq.com/openai/v1/models"
-        private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        private const val GEMINI_ENDPOINT_PREFIX = "https://generativelanguage.googleapis.com/v1beta/models/"
         private const val SYSTEM_PROMPT = "Responda de forma extremamente concisa, direta e objetiva em no máximo 2 ou 3 frases em Português do Brasil. Sem introduções vazias ou saudações."
+
+        // Modelos candidatos Gemini ordenados por velocidade, disponibilidade gratuita e compatibilidade
+        private val CANDIDATE_GEMINI_MODELS = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3-flash-preview"
+        )
 
         // Modelos candidatos ordenados por prioridade (inteligência máxima + desempenho em tiers gratuitos)
         private val CANDIDATE_GROQ_MODELS = listOf(
@@ -46,8 +54,12 @@ class AiEngine {
     @Volatile
     private var resolvedGroqModel: String? = null
 
+    @Volatile
+    private var resolvedGeminiModel: String? = null
+
     fun resetGroqModel() {
         resolvedGroqModel = null
+        resolvedGeminiModel = null
         answerCache.evictAll()
     }
 
@@ -310,10 +322,83 @@ class AiEngine {
         }
     }
 
+    private sealed interface GeminiCallResult {
+        data class Success(val answer: String) : GeminiCallResult
+        data class AuthError(val message: String) : GeminiCallResult
+        data class ModelUnavailable(val message: String) : GeminiCallResult
+        data class GroundingUnsupported(val message: String) : GeminiCallResult
+        data class OtherError(val message: String, val needsKey: Boolean = false) : GeminiCallResult
+    }
+
     private fun queryGemini(prompt: String, apiKey: String, cacheKey: String): AiAnswerResult {
+        val modelsToTry = LinkedHashSet<String>().apply {
+            resolvedGeminiModel?.let { add(it) }
+            addAll(CANDIDATE_GEMINI_MODELS)
+        }.toList()
+
+        var lastErrorMessage: String? = null
+        var lastNeedsKey = false
+
+        for (model in modelsToTry) {
+            var result = executeGeminiGenerate(
+                prompt = prompt,
+                apiKey = apiKey,
+                model = model,
+                includeGoogleSearch = true
+            )
+
+            if (result is GeminiCallResult.GroundingUnsupported) {
+                Log.i(TAG, "Google Search grounding indisponível para '$model' (${result.message}); repetindo sem ferramenta de busca.")
+                result = executeGeminiGenerate(
+                    prompt = prompt,
+                    apiKey = apiKey,
+                    model = model,
+                    includeGoogleSearch = false
+                )
+            }
+
+            when (result) {
+                is GeminiCallResult.Success -> {
+                    resolvedGeminiModel = model
+                    answerCache.put(cacheKey, result.answer)
+                    return AiAnswerResult.Success(result.answer, "Gemini Flash")
+                }
+                is GeminiCallResult.AuthError -> {
+                    resolvedGeminiModel = null
+                    return AiAnswerResult.Error(result.message, needsKey = true)
+                }
+                is GeminiCallResult.ModelUnavailable -> {
+                    Log.w(TAG, "Modelo Gemini '$model' indisponível (${result.message}). Tentando próximo modelo...")
+                    if (resolvedGeminiModel == model) {
+                        resolvedGeminiModel = null
+                    }
+                    lastErrorMessage = result.message
+                }
+                is GeminiCallResult.GroundingUnsupported -> {
+                    lastErrorMessage = result.message
+                }
+                is GeminiCallResult.OtherError -> {
+                    lastErrorMessage = result.message
+                    lastNeedsKey = result.needsKey
+                }
+            }
+        }
+
+        return AiAnswerResult.Error(
+            message = lastErrorMessage ?: "Erro de conexão com o Gemini.",
+            needsKey = lastNeedsKey
+        )
+    }
+
+    private fun executeGeminiGenerate(
+        prompt: String,
+        apiKey: String,
+        model: String,
+        includeGoogleSearch: Boolean
+    ): GeminiCallResult {
         var connection: HttpURLConnection? = null
         try {
-            val url = URL(GEMINI_BASE_URL)
+            val url = URL("${GEMINI_ENDPOINT_PREFIX}${model}:generateContent")
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 7000
@@ -340,11 +425,13 @@ class AiEngine {
                     put(contentObj)
                 }
                 put("contents", contents)
-                put("tools", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("googleSearch", JSONObject())
+                if (includeGoogleSearch) {
+                    put("tools", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("googleSearch", JSONObject())
+                        })
                     })
-                })
+                }
             }
 
             OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
@@ -361,34 +448,80 @@ class AiEngine {
                     val firstCandidate = candidates.getJSONObject(0)
                     val content = firstCandidate.optJSONObject("content")
                     val parts = content?.optJSONArray("parts")
-                    val answerText = parts?.optJSONObject(0)?.optString("text")?.trim()
+                    val answerText = extractGeminiAnswerText(parts)
 
                     if (!answerText.isNullOrBlank()) {
-                        answerCache.put(cacheKey, answerText)
-                        return AiAnswerResult.Success(answerText, "Gemini Flash")
+                        return GeminiCallResult.Success(answerText)
                     }
                 }
-                return AiAnswerResult.Error("Não foi possível processar a resposta do Gemini.")
+                return GeminiCallResult.OtherError("Não foi possível processar a resposta do Gemini.")
             } else {
                 val errorStream = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                Log.w(TAG, "Erro na API Gemini (HTTP $responseCode): $errorStream")
-                val isInvalidKey = responseCode == 400 || responseCode == 403
+                Log.w(TAG, "Erro na API Gemini ($model, HTTP $responseCode): $errorStream")
                 val apiErrorMsg = parseGeminiErrorMessage(errorStream)
-                return AiAnswerResult.Error(
-                    message = if (isInvalidKey) {
+                val lowerMsg = apiErrorMsg?.lowercase().orEmpty()
+
+                val isModelIssue = responseCode == 404 ||
+                    lowerMsg.contains("no longer available") ||
+                    lowerMsg.contains("not found") ||
+                    lowerMsg.contains("is not supported for generatecontent") ||
+                    lowerMsg.contains("deprecated")
+                if (isModelIssue) {
+                    return GeminiCallResult.ModelUnavailable(
+                        apiErrorMsg ?: "Modelo $model indisponível (HTTP $responseCode)."
+                    )
+                }
+
+                val isKeyAuthFailure = lowerMsg.contains("api key") ||
+                    lowerMsg.contains("api_key") ||
+                    lowerMsg.contains("permission_denied") ||
+                    lowerMsg.contains("unauthenticated") ||
+                    responseCode == 401
+
+                if (includeGoogleSearch && !isKeyAuthFailure && (responseCode == 400 || responseCode == 403)) {
+                    return GeminiCallResult.GroundingUnsupported(
+                        apiErrorMsg ?: "Busca integrada indisponível no plano atual."
+                    )
+                }
+
+                if (responseCode == 400 || responseCode == 403 || isKeyAuthFailure) {
+                    return GeminiCallResult.AuthError(
                         apiErrorMsg ?: "Chave de API do Gemini inválida ou sem permissão."
-                    } else {
-                        apiErrorMsg ?: "Erro de conexão com o Gemini (HTTP $responseCode)."
-                    },
-                    needsKey = isInvalidKey
+                    )
+                }
+
+                if (responseCode == 429) {
+                    return GeminiCallResult.OtherError(
+                        "Limite de requisições do Gemini atingido. Tente novamente em instantes."
+                    )
+                }
+
+                return GeminiCallResult.OtherError(
+                    apiErrorMsg ?: "Erro de conexão com o Gemini (HTTP $responseCode)."
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Falha ao consultar Gemini: ${e.message}", e)
-            return AiAnswerResult.Error("Falha de rede ao consultar o Gemini: ${e.localizedMessage ?: "Tempo esgotado"}")
+            Log.e(TAG, "Falha ao consultar Gemini ($model): ${e.message}", e)
+            return GeminiCallResult.OtherError("Falha de rede ao consultar o Gemini: ${e.localizedMessage ?: "Tempo esgotado"}")
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun extractGeminiAnswerText(parts: JSONArray?): String? {
+        if (parts == null || parts.length() == 0) return null
+        var fallbackText: String? = null
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val text = part.optString("text").trim()
+            if (text.isNotBlank()) {
+                if (!part.optBoolean("thought", false)) {
+                    return text
+                }
+                fallbackText = text
+            }
+        }
+        return fallbackText
     }
 
     suspend fun summarizePost(

@@ -28,7 +28,11 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,6 +69,7 @@ import com.tessera.launcher.ui.theme.TextTertiary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoWidget(
     photoUriString: String?,
@@ -73,6 +78,8 @@ fun PhotoWidget(
     onPhotoClick: () -> Unit = {},
     onDisableWidget: (() -> Unit)? = null,
     isLiquidGlass: Boolean = true,
+    isLightMode: Boolean = false,
+    isAmoledMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -94,100 +101,98 @@ fun PhotoWidget(
     }
 
     if (showOptionsDialog) {
-        AlertDialog(
-            onDismissRequest = { showOptionsDialog = false },
-            containerColor = DarkSurface,
-            shape = CardShape,
-            title = {
-                Text(
-                    text = "Moldura de Foto",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
+        val palette = rememberPremiumSheetPalette(isLightMode, isAmoledMode)
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        // Fecha o sheet com animação antes de executar a ação
+        val dismissThen: (() -> Unit) -> Unit = { action ->
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                showOptionsDialog = false
+                action()
+            }
+        }
+        val thumb = remember(bitmap) {
+            runCatching { bitmap?.takeIf { !it.isRecycled }?.asImageBitmap() }.getOrNull()
+        }
+
+        PremiumModalSheet(
+            palette = palette,
+            sheetState = sheetState,
+            onDismissRequest = { showOptionsDialog = false }
+        ) {
+            PremiumSheetHeader(
+                palette = palette,
+                eyebrow = "Widget · Tela inicial",
+                title = "Moldura de Foto",
+                subtitle = if (thumb != null) "Sua lembrança em destaque" else "Nenhuma foto selecionada",
+                onClose = { dismissThen {} }
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showOptionsDialog = false
-                                onPhotoClick()
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Fullscreen, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Abrir Modo Repouso", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showOptionsDialog = false
-                                onPickPhoto()
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Trocar foto", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-                    }
-
-                    if (!photoUriString.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showOptionsDialog = false
-                                    onRemovePhoto()
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Remover foto", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
-                        }
-                    }
-
-                    if (onDisableWidget != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showOptionsDialog = false
-                                    onDisableWidget()
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Ocultar da Tela Inicial", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                Surface(
-                    shape = PillShape,
-                    color = Color.Transparent,
-                    modifier = Modifier.clickable { showOptionsDialog = false }
-                ) {
-                    Text(
-                        text = "Cancelar",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .border(0.5.dp, palette.groupBorder, RoundedCornerShape(15.dp))
                     )
+                } else {
+                    PremiumIconMedallion(palette = palette, icon = Icons.Outlined.AddPhotoAlternate)
                 }
             }
-        )
+
+            PremiumSectionLabel(palette = palette, text = "Foto")
+            PremiumActionGroup(palette = palette) {
+                if (thumb != null) {
+                    PremiumActionRow(
+                        palette = palette,
+                        icon = Icons.Outlined.Fullscreen,
+                        title = "Abrir Modo Repouso",
+                        subtitle = "Exibir a foto em tela cheia",
+                        showChevron = true,
+                        onClick = { dismissThen(onPhotoClick) }
+                    )
+                    PremiumActionDivider(palette = palette)
+                }
+                PremiumActionRow(
+                    palette = palette,
+                    icon = Icons.Outlined.Edit,
+                    title = if (thumb != null) "Trocar foto" else "Escolher foto",
+                    subtitle = "Selecionar uma imagem da galeria",
+                    showChevron = true,
+                    onClick = { dismissThen(onPickPhoto) }
+                )
+            }
+
+            if (!photoUriString.isNullOrBlank() || onDisableWidget != null) {
+                PremiumSectionLabel(palette = palette, text = "Gerenciar")
+                PremiumActionGroup(palette = palette) {
+                    if (!photoUriString.isNullOrBlank()) {
+                        PremiumActionRow(
+                            palette = palette,
+                            icon = Icons.Outlined.Delete,
+                            title = "Remover foto",
+                            subtitle = "A moldura volta a ficar vazia",
+                            onClick = { dismissThen(onRemovePhoto) }
+                        )
+                    }
+                    if (!photoUriString.isNullOrBlank() && onDisableWidget != null) {
+                        PremiumActionDivider(palette = palette)
+                    }
+                    if (onDisableWidget != null) {
+                        PremiumActionRow(
+                            palette = palette,
+                            icon = Icons.Outlined.VisibilityOff,
+                            title = "Ocultar da Tela Inicial",
+                            subtitle = "Reative em Personalização a qualquer momento",
+                            isDestructive = true,
+                            onClick = { dismissThen(onDisableWidget) }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val frameShape = RoundedCornerShape(24.dp)

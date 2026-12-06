@@ -179,7 +179,7 @@ fun AppleMusicJournalCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Conectar Player Apple Music",
+                        text = "Conectar Música",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textPrimary

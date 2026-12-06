@@ -31,6 +31,7 @@ class LauncherPreferences(context: Context) {
         private const val KEY_DEFAULT_MUSIC_PKG = "default_music_package"
         private const val KEY_DEFAULT_CALENDAR_PKG = "default_calendar_package"
         private const val KEY_HOSTED_WIDGET_IDS = "hosted_widget_ids"
+        private const val KEY_HOSTED_WIDGET_HEIGHTS = "hosted_widget_heights"
         private const val KEY_AMOLED_MODE = "amoled_mode"
         private const val KEY_PHOTO_WIDGET_URI = "photo_widget_uri"
         private const val KEY_PHOTO_WIDGET_ENABLED = "photo_widget_enabled"
@@ -191,6 +192,7 @@ class LauncherPreferences(context: Context) {
             KEY_APP_LAUNCH_HISTORY_JSON,
             KEY_ONBOARDING_COMPLETED,
             KEY_HOSTED_WIDGET_IDS,
+            KEY_HOSTED_WIDGET_HEIGHTS,
             KEY_CUSTOM_WALLPAPER_PATH,
             KEY_CUSTOM_FONT_PATH,
             KEY_PRO_LICENSE_TOKEN,
@@ -304,6 +306,37 @@ class LauncherPreferences(context: Context) {
         val current = getHostedWidgetIds().toMutableList()
         if (current.remove(id)) {
             prefs.edit().putString(KEY_HOSTED_WIDGET_IDS, current.joinToString(",")).apply()
+        }
+        removeHostedWidgetHeight(id)
+    }
+
+    fun getHostedWidgetHeights(): Map<Int, Int> {
+        val saved = prefs.getString(KEY_HOSTED_WIDGET_HEIGHTS, null) ?: return emptyMap()
+        return saved.split(",")
+            .mapNotNull { entry ->
+                val parts = entry.split(":")
+                if (parts.size == 2) {
+                    val id = parts[0].toIntOrNull()
+                    val height = parts[1].toIntOrNull()
+                    if (id != null && height != null) id to height else null
+                } else null
+            }
+            .toMap()
+    }
+
+    fun setHostedWidgetHeight(id: Int, heightDp: Int) {
+        val clamped = heightDp.coerceIn(80, 680)
+        val current = getHostedWidgetHeights().toMutableMap()
+        current[id] = clamped
+        val serialized = current.entries.joinToString(",") { "${it.key}:${it.value}" }
+        prefs.edit().putString(KEY_HOSTED_WIDGET_HEIGHTS, serialized).apply()
+    }
+
+    fun removeHostedWidgetHeight(id: Int) {
+        val current = getHostedWidgetHeights().toMutableMap()
+        if (current.remove(id) != null) {
+            val serialized = current.entries.joinToString(",") { "${it.key}:${it.value}" }
+            prefs.edit().putString(KEY_HOSTED_WIDGET_HEIGHTS, serialized).apply()
         }
     }
 
@@ -902,6 +935,7 @@ class LauncherPreferences(context: Context) {
             .remove(KEY_CUSTOM_WALLPAPER_PATH)
             .remove("selected_icon_pack")
             .remove(KEY_HOSTED_WIDGET_IDS)
+            .remove(KEY_HOSTED_WIDGET_HEIGHTS)
             .putBoolean(KEY_LIQUID_GLASS_MODE, false)
             .putBoolean(KEY_DRAWER_GLASS_ENABLED, false)
             .putInt(KEY_HOME_WALLPAPER_BLUR, 0)

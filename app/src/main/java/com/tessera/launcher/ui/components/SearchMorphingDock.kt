@@ -374,28 +374,39 @@ fun SearchMorphingDock(
     )
 
     val currentOnLongPress by rememberUpdatedState(onLongPress)
-    val longPressDetector = if (!isPreviewMode && onLongPress != null) {
+    val longPressDetector = if (!isPreviewMode) {
         Modifier.pointerInput(Unit) {
             val touchSlop = viewConfiguration.touchSlop
             val longPressTimeout = viewConfiguration.longPressTimeoutMillis
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (currentOnLongPress == null) return@awaitEachGesture
+
                 val startPos = down.position
-                var longPressed = false
-                withTimeoutOrNull(longPressTimeout) {
+                var canceled = false
+                val completedNormally = withTimeoutOrNull(longPressTimeout) {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } > 1) {
+                            canceled = true
+                            return@withTimeoutOrNull true
+                        }
                         val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || change.changedToUpIgnoreConsumed()) break
-                        if ((change.position - startPos).getDistance() > touchSlop) break
+                        if (change == null || !change.pressed || change.changedToUpIgnoreConsumed()) {
+                            canceled = true
+                            return@withTimeoutOrNull true
+                        }
+                        if ((change.position - startPos).getDistance() > touchSlop) {
+                            canceled = true
+                            return@withTimeoutOrNull true
+                        }
                     }
-                    null
-                } ?: run {
-                    // Timeout atingido sem soltar e sem arrastar -> Long Press!
-                    longPressed = true
-                    currentOnLongPress?.invoke()
+                    true
                 }
+
+                val longPressed = completedNormally == null && !canceled && currentOnLongPress != null
                 if (longPressed) {
+                    currentOnLongPress?.invoke()
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         event.changes.forEach { it.consume() }

@@ -52,6 +52,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.rotate
+import com.tessera.launcher.ui.theme.IconShape
 import com.tessera.launcher.ui.theme.LightCardBackground
 import com.tessera.launcher.ui.theme.LightCardBorder
 import com.tessera.launcher.ui.theme.LightTextPrimary
@@ -79,11 +82,25 @@ fun FolderSearchCard(
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (AppFolder) -> Unit,
     modifier: Modifier = Modifier,
+    iconShape: String = "DEFAULT",
+    isThemedIcons: Boolean = false,
     isLiquidGlass: Boolean = true,
     isLightMode: Boolean = false
 ) {
     val folderApps = remember(folder.packageNames, allApps) {
         folder.packageNames.mapNotNull { pkg -> allApps.find { it.packageName == pkg } }
+    }
+
+    val shape = remember(iconShape) {
+        when (iconShape) {
+            "CIRCLE" -> CircleShape
+            "CYLINDER" -> RoundedCornerShape(16.dp)
+            "LOSANGO" -> RoundedCornerShape(6.dp)
+            "SQUIRCLE" -> RoundedCornerShape(12.dp)
+            "SQUARE" -> RoundedCornerShape(4.dp)
+            "RECTANGLE" -> RoundedCornerShape(8.dp)
+            else -> IconShape
+        }
     }
 
     val border = when {
@@ -101,8 +118,12 @@ fun FolderSearchCard(
     val primaryText = if (isLightMode) LightTextPrimary else TextPrimary
     val secondaryText = if (isLightMode) LightTextSecondary else Color(0xFF8E8E98)
 
-    val monoFilter = remember {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    val colorFilter = remember(isThemedIcons) {
+        if (isThemedIcons) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        } else {
+            null
+        }
     }
 
     Box(
@@ -187,12 +208,27 @@ fun FolderSearchCard(
                             app.bitmap?.asImageBitmap() ?: app.icon?.let { drawableToBitmap(it).asImageBitmap() }
                         }
 
+                        val iconModifier = when (iconShape) {
+                            "LOSANGO" -> Modifier
+                                .size(34.dp)
+                                .rotate(45f)
+                                .clip(shape)
+                            "CYLINDER" -> Modifier
+                                .width(32.dp)
+                                .height(42.dp)
+                                .clip(shape)
+                            "RECTANGLE" -> Modifier
+                                .width(34.dp)
+                                .height(42.dp)
+                                .clip(shape)
+                            else -> Modifier
+                                .size(42.dp)
+                                .clip(shape)
+                        }
+
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(tileBg)
-                                .border(BorderStroke(1.dp, tileBorder), RoundedCornerShape(15.dp))
+                                .size(44.dp)
                                 .combinedClickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -205,16 +241,24 @@ fun FolderSearchCard(
                                 Image(
                                     bitmap = imageBitmap,
                                     contentDescription = app.label,
-                                    colorFilter = monoFilter,
-                                    modifier = Modifier.size(30.dp)
+                                    colorFilter = colorFilter,
+                                    modifier = iconModifier
                                 )
                             } else {
-                                Text(
-                                    text = app.firstLetter.toString(),
-                                    color = primaryText,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(shape)
+                                        .background(tileBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = app.firstLetter.toString(),
+                                        color = primaryText,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                }
                             }
                         }
                     }

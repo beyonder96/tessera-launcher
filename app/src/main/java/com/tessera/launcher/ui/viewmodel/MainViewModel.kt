@@ -341,6 +341,7 @@ class MainViewModel(
             customRssSources = preferences.getCustomRssSources(),
             feedEnabledSources = setOf(FeedSource.NEWS),
             hostedWidgetIds = if (initialSafeModeState.blockCustomAssetsAndWidgets) emptyList() else preferences.getHostedWidgetIds(),
+            hostedWidgetHeights = if (initialSafeModeState.blockCustomAssetsAndWidgets) emptyMap() else preferences.getHostedWidgetHeights(),
             isFeedAiSummariesEnabled = preferences.isFeedAiSummariesEnabled() && initialLicenseStatus.isMasterAccess,
 
             // Smart Dock (Previsão Contextual)
@@ -975,6 +976,9 @@ class MainViewModel(
         } else emptyList()
 
         contactsSearchJob?.cancel()
+        if (!hasQuery) {
+            aiSearchJob?.cancel()
+        }
         if (!shouldSearchContacts) {
             _uiState.update {
                 it.copy(
@@ -983,6 +987,9 @@ class MainViewModel(
                     omniSearchResult = if (hasQuery && !isOtherCommand) {
                         com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
                     } else null,
+                    aiSearchResponse = if (hasQuery) it.aiSearchResponse else null,
+                    aiSearchError = if (hasQuery) it.aiSearchError else null,
+                    isAiSearchLoading = if (hasQuery) it.isAiSearchLoading else false,
                     matchingContacts = emptyList(),
                     matchingSettings = settingsMatches,
                     isDrawerOpen = if (hasQuery) true else it.isDrawerOpen,
@@ -1089,6 +1096,8 @@ class MainViewModel(
     }
 
     fun closeDrawer() {
+        autoLaunchJob?.cancel()
+        aiSearchJob?.cancel()
         contactsSearchJob?.cancel()
         val wasUnlocked = _uiState.value.isPinUnlocked
         _uiState.update {
@@ -1100,6 +1109,9 @@ class MainViewModel(
                 searchQuery = "",
                 calculatorResult = null,
                 omniSearchResult = null,
+                aiSearchResponse = null,
+                aiSearchError = null,
+                isAiSearchLoading = false,
                 matchingContacts = emptyList(),
                 matchingSettings = emptyList()
             )
@@ -1121,13 +1133,21 @@ class MainViewModel(
     }
 
     fun toggleWidgets() {
+        val willExpand = !_uiState.value.isWidgetExpanded
+        if (willExpand) {
+            autoLaunchJob?.cancel()
+            aiSearchJob?.cancel()
+            contactsSearchJob?.cancel()
+        }
         _uiState.update {
-            val willExpand = !it.isWidgetExpanded
             it.copy(
                 isWidgetExpanded = willExpand,
                 isDrawerOpen = if (willExpand) false else it.isDrawerOpen,
                 isSearchExpanded = if (willExpand) false else it.isSearchExpanded,
-                searchQuery = if (willExpand) "" else it.searchQuery
+                searchQuery = if (willExpand) "" else it.searchQuery,
+                aiSearchResponse = if (willExpand) null else it.aiSearchResponse,
+                aiSearchError = if (willExpand) null else it.aiSearchError,
+                isAiSearchLoading = if (willExpand) false else it.isAiSearchLoading
             )
         }
     }
@@ -1247,11 +1267,15 @@ class MainViewModel(
     fun openSettingsAt(screen: SettingsSubScreen) {
         contactsSearchJob?.cancel()
         autoLaunchJob?.cancel()
+        aiSearchJob?.cancel()
         _uiState.update {
             it.copy(
                 isDrawerOpen = false,
                 isSearchExpanded = false,
                 searchQuery = "",
+                aiSearchResponse = null,
+                aiSearchError = null,
+                isAiSearchLoading = false,
                 matchingContacts = emptyList(),
                 matchingSettings = emptyList(),
                 isSettingsOpen = true,
@@ -1752,6 +1776,11 @@ class MainViewModel(
             preferences.setFoldersRaw(serializeFolders(current))
             _uiState.update { it.copy(appFolders = current) }
         }
+    }
+
+    fun renameFolder(id: Long, newName: String) {
+        val folder = _uiState.value.appFolders.find { it.id == id } ?: return
+        updateFolder(id = id, name = newName, appPackages = folder.packageNames)
     }
 
     fun removeFolder(id: Long) {
@@ -2674,7 +2703,19 @@ class MainViewModel(
 
     fun removeHostedWidgetId(id: Int) {
         preferences.removeHostedWidgetId(id)
-        _uiState.update { it.copy(hostedWidgetIds = preferences.getHostedWidgetIds()) }
+        _uiState.update {
+            it.copy(
+                hostedWidgetIds = preferences.getHostedWidgetIds(),
+                hostedWidgetHeights = preferences.getHostedWidgetHeights()
+            )
+        }
+    }
+
+    fun updateHostedWidgetHeight(widgetId: Int, heightDp: Int) {
+        preferences.setHostedWidgetHeight(widgetId, heightDp)
+        _uiState.update {
+            it.copy(hostedWidgetHeights = preferences.getHostedWidgetHeights())
+        }
     }
 
     fun toggleFeedSource(source: FeedSource) {
@@ -2962,6 +3003,7 @@ class MainViewModel(
                 customRssSources = preferences.getCustomRssSources(),
                 feedEnabledSources = setOf(FeedSource.NEWS),
                 hostedWidgetIds = preferences.getHostedWidgetIds(),
+                hostedWidgetHeights = preferences.getHostedWidgetHeights(),
                 isFeedAiSummariesEnabled = preferences.isFeedAiSummariesEnabled() && isMaster,
 
                 // Smart Dock (Previsão Contextual)
@@ -3360,7 +3402,8 @@ class MainViewModel(
                 isWidgetPickerOpen = false,
                 proUpgradeFeatureName = null,
                 isLockGestureSetupDialogOpen = false,
-                notificationGesturePromptAction = null
+                notificationGesturePromptAction = null,
+                homeResetTick = it.homeResetTick + 1L
             )
         }
     }
@@ -3387,7 +3430,8 @@ class MainViewModel(
                 customFontPath = preferences.getCustomFontPath(),
                 isSystemWallpaperEnabled = preferences.isSystemWallpaperEnabled(),
                 customWallpaperPath = preferences.getCustomWallpaperPath(),
-                hostedWidgetIds = preferences.getHostedWidgetIds()
+                hostedWidgetIds = preferences.getHostedWidgetIds(),
+                hostedWidgetHeights = preferences.getHostedWidgetHeights()
             )
         }
         loadWallpaper()

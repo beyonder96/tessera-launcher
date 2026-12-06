@@ -1,17 +1,21 @@
 package com.tessera.launcher.ui.screens
 
 import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,10 +30,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,8 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -162,9 +172,11 @@ fun WidgetsShelfScreen(
     onDismissNotification: (String) -> Unit,
     onOpenNotificationsHub: () -> Unit,
     hostedWidgetIds: List<Int> = emptyList(),
+    hostedWidgetHeights: Map<Int, Int> = emptyMap(),
     appWidgetHost: AppWidgetHost? = null,
     appWidgetManager: AppWidgetManager? = null,
     onAddAppWidget: () -> Unit = {},
+    onResizeAppWidget: (Int, Int) -> Unit = { _, _ -> },
     onRemoveAppWidget: (Int) -> Unit = {},
     isZenModeActive: Boolean = false,
     zenModeEndTime: Long = 0L,
@@ -425,6 +437,23 @@ fun WidgetsShelfScreen(
             items(hostedWidgetIds, key = { "hosted_widget_$it" }) { widgetId ->
                 JournalCascadeItem(index = 8) {
                     val appWidgetInfo = remember(widgetId) { appWidgetManager?.getAppWidgetInfo(widgetId) }
+                    val density = LocalDensity.current
+                    val haptics = LocalHapticFeedback.current
+                    val defaultHeightDp = remember(appWidgetInfo, density) {
+                        if (appWidgetInfo == null) {
+                            160
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && appWidgetInfo.targetCellHeight > 0) {
+                            (appWidgetInfo.targetCellHeight * 68).coerceIn(100, 360)
+                        } else {
+                            (appWidgetInfo.minHeight / density.density).toInt().coerceIn(100, 360)
+                        }
+                    }
+                    val currentHeightDp = (hostedWidgetHeights[widgetId] ?: defaultHeightDp).coerceIn(80, 680)
+                    val animatedHeightDp by animateDpAsState(
+                        targetValue = currentHeightDp.dp,
+                        label = "hosted_widget_height_$widgetId"
+                    )
+
                     JournalBentoCard(isLightMode = isLightMode) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -438,54 +467,116 @@ fun WidgetsShelfScreen(
                                     text = appWidgetInfo?.loadLabel(context.packageManager)?.toString() ?: "Widget",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isLightMode) Color(0xFF1C1B1F) else Color(0xFFE6E1E5)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isLightMode) Color(0xFF1C1B1F) else Color(0xFFE6E1E5),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
                                 )
-                                IconButton(
-                                    onClick = { onRemoveAppWidget(widgetId) },
-                                    modifier = Modifier.size(24.dp)
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Remover widget",
-                                        tint = if (isLightMode) Color(0xFF79747E) else Color(0xFF938F99),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (appWidgetHost != null && appWidgetInfo != null) {
+                                        val pillBg = if (isLightMode) Color(0xFFE4E0D4) else Color(0x1FFFFFFF)
+                                        val controlTint = if (isLightMode) Color(0xFF1C1B1F) else Color(0xFFE6E1E5)
+                                        val disabledTint = if (isLightMode) Color(0x4D1C1B1F) else Color(0x4DE6E1E5)
+                                        val canDecrease = currentHeightDp > 80
+                                        val canIncrease = currentHeightDp < 680
+
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(pillBg)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onResizeAppWidget(widgetId, (currentHeightDp - 48).coerceAtLeast(80))
+                                                },
+                                                enabled = canDecrease,
+                                                modifier = Modifier.size(22.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Remove,
+                                                    contentDescription = "Diminuir altura do widget",
+                                                    tint = if (canDecrease) controlTint else disabledTint,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${currentHeightDp}dp",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                color = if (isLightMode) Color(0xFF5E5A52) else Color(0xFFA8A29E),
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onResizeAppWidget(widgetId, (currentHeightDp + 48).coerceAtMost(680))
+                                                },
+                                                enabled = canIncrease,
+                                                modifier = Modifier.size(22.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Add,
+                                                    contentDescription = "Aumentar altura do widget",
+                                                    tint = if (canIncrease) controlTint else disabledTint,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { onRemoveAppWidget(widgetId) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remover widget",
+                                            tint = if (isLightMode) Color(0xFF79747E) else Color(0xFF938F99),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (appWidgetHost != null && appWidgetInfo != null) {
-                                val widgetHeightDp = remember(appWidgetInfo) {
-                                    val targetH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && appWidgetInfo.targetCellHeight > 0) {
-                                        (appWidgetInfo.targetCellHeight * 68).coerceIn(100, 360)
-                                    } else {
-                                        (appWidgetInfo.minHeight).coerceIn(100, 340)
-                                    }
-                                    targetH.dp
-                                }
-
-                                AndroidView(
-                                    factory = { ctx ->
-                                        appWidgetHost.createView(ctx, widgetId, appWidgetInfo).apply {
-                                            setAppWidget(widgetId, appWidgetInfo)
-                                            val density = ctx.resources.displayMetrics.density
-                                            val widthDp = (ctx.resources.displayMetrics.widthPixels / density).toInt().coerceAtLeast(100)
-                                            val heightDp = widgetHeightDp.value.toInt()
-                                            val options = android.os.Bundle().apply {
-                                                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp - 48)
-                                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, widthDp)
-                                                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, heightDp)
-                                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, heightDp)
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val availableWidthDp = maxWidth.value.toInt().coerceAtLeast(100)
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            appWidgetHost.createView(ctx, widgetId, appWidgetInfo).apply {
+                                                setAppWidget(widgetId, appWidgetInfo)
+                                                applyHostedWidgetSize(
+                                                    hostView = this,
+                                                    appWidgetManager = appWidgetManager,
+                                                    widgetId = widgetId,
+                                                    widthDp = availableWidthDp,
+                                                    heightDp = currentHeightDp
+                                                )
                                             }
-                                            try {
-                                                appWidgetManager?.updateAppWidgetOptions(widgetId, options)
-                                                updateAppWidgetSize(options, widthDp - 48, heightDp, widthDp, heightDp)
-                                            } catch (_: Throwable) {}
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(widgetHeightDp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
+                                        },
+                                        update = { hostView ->
+                                            applyHostedWidgetSize(
+                                                hostView = hostView,
+                                                appWidgetManager = appWidgetManager,
+                                                widgetId = widgetId,
+                                                widthDp = availableWidthDp,
+                                                heightDp = currentHeightDp
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(animatedHeightDp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
                             } else {
                                 Column(
                                     modifier = Modifier
@@ -594,3 +685,37 @@ private fun JournalBentoCard(
         content()
     }
 }
+
+private fun applyHostedWidgetSize(
+    hostView: AppWidgetHostView,
+    appWidgetManager: AppWidgetManager?,
+    widgetId: Int,
+    widthDp: Int,
+    heightDp: Int
+) {
+    val sizeKey = widthDp to heightDp
+    if (hostView.tag == sizeKey) return
+    hostView.tag = sizeKey
+
+    val options = Bundle().apply {
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, widthDp)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, heightDp)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, heightDp)
+    }
+    try {
+        appWidgetManager?.updateAppWidgetOptions(widgetId, options)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hostView.updateAppWidgetSize(
+                options,
+                listOf(android.util.SizeF(widthDp.toFloat(), heightDp.toFloat()))
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            hostView.updateAppWidgetSize(options, widthDp, heightDp, widthDp, heightDp)
+        }
+        hostView.requestLayout()
+    } catch (_: Throwable) {
+    }
+}
+

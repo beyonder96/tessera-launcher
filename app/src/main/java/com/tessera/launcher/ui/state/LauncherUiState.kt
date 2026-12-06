@@ -308,11 +308,13 @@ data class LauncherUiState(
     val feedEnabledSources: Set<FeedSource> = setOf(FeedSource.NEWS),
     val customRssSources: List<CustomRssSource> = emptyList(),
     val hostedWidgetIds: List<Int> = emptyList(),
+    val hostedWidgetHeights: Map<Int, Int> = emptyMap(),
     val isZenModeActive: Boolean = false,
     val zenModeEndTime: Long = 0L,
     val zenModeAllowedApps: Set<String> = emptySet(),
     val linkedAppWidgets: Map<String, Int> = emptyMap(),
     val isFeedAiSummariesEnabled: Boolean = false,
+    val homeResetTick: Long = 0L,
 
     // Smart Dock (Previsão Contextual)
     val isSmartDockEnabled: Boolean = true,

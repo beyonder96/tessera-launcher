@@ -362,9 +362,27 @@ fun HomeScreen(
     var activePopUpWidgetApp by remember { mutableStateOf<AppInfo?>(null) }
     var isNotesTasksOpen by remember { mutableStateOf(false) }
     var folderToView by remember { mutableStateOf<AppFolder?>(null) }
-    var isClockPreviewOpen by rememberSaveable { mutableStateOf(false) }
-    var isSearchBarPreviewOpen by rememberSaveable { mutableStateOf(false) }
+    var isClockPreviewOpen by remember { mutableStateOf(false) }
+    var isSearchBarPreviewOpen by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(uiState.homeResetTick, uiState.isDrawerOpen, uiState.isSettingsOpen, uiState.isFeedOpen) {
+        if (uiState.homeResetTick > 0L || uiState.isDrawerOpen || uiState.isSettingsOpen || uiState.isFeedOpen) {
+            isClockPreviewOpen = false
+            isSearchBarPreviewOpen = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val stopObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                isClockPreviewOpen = false
+                isSearchBarPreviewOpen = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(stopObserver)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(stopObserver) }
+    }
 
     val canStartHomeGesture = !isClockPreviewOpen && !isSearchBarPreviewOpen && HomeGestureMath.canStartHomeGesture(
         state = uiState,
@@ -920,6 +938,8 @@ fun HomeScreen(
                         onPhotoClick = { viewModel.openPhotoStandBy() },
                         onDisableWidget = { viewModel.setPhotoWidgetEnabled(false) },
                         isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
+                        isLightMode = uiState.isLightMode,
+                        isAmoledMode = uiState.isAmoledMode,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 88.dp)
@@ -1162,6 +1182,8 @@ fun HomeScreen(
                                                     onAppClick = { app -> viewModel.launchApp(app) },
                                                     onAppLongClick = { app -> selectedAppForMenu = app },
                                                     onFolderClick = { f -> folderToView = f },
+                                                    iconShape = uiState.iconShape,
+                                                    isThemedIcons = uiState.isThemedIconsEnabled,
                                                     isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
                                                     isLightMode = uiState.isLightMode
                                                 )
@@ -1352,6 +1374,8 @@ fun HomeScreen(
                                                 onAppClick = { app -> viewModel.launchApp(app) },
                                                 onAppLongClick = { app -> selectedAppForMenu = app },
                                                 onFolderClick = { f -> folderToView = f },
+                                                iconShape = uiState.iconShape,
+                                                isThemedIcons = uiState.isThemedIconsEnabled,
                                                 isLiquidGlass = uiState.isLiquidGlassEnabled && !uiState.isAmoledMode,
                                                 isLightMode = uiState.isLightMode
                                             )
@@ -1636,6 +1660,8 @@ fun HomeScreen(
                 hasLinkedWidget = uiState.linkedAppWidgets.containsKey(app.packageName),
                 subscriptionTagLabel = uiState.subscriptionTagLabel,
                 isTrialTag = uiState.licenseStatus.isTrialActive,
+                isLightMode = uiState.isLightMode,
+                isAmoledMode = uiState.isAmoledMode,
                 onShortcutClick = { shortcut ->
                     viewModel.launchShortcut(shortcut.packageName, shortcut.id, app.userSerialNumber)
                 },
@@ -1825,13 +1851,22 @@ fun HomeScreen(
             )
         }
 
-        folderToView?.let { folder ->
+        folderToView?.let { selectedFolder ->
+            val liveFolder = uiState.appFolders.find { it.id == selectedFolder.id } ?: selectedFolder
             FolderViewBottomSheet(
-                folder = folder,
+                folder = liveFolder,
                 allApps = allApps,
                 onAppClick = { app -> viewModel.launchApp(app) },
                 onAppLongClick = { app -> selectedAppForMenu = app },
                 onDismiss = { folderToView = null },
+                onRenameFolder = { newName ->
+                    viewModel.renameFolder(liveFolder.id, newName)
+                },
+                iconShape = uiState.iconShape,
+                isThemedIcons = uiState.isThemedIconsEnabled,
+                isHideAppLabels = uiState.isHideAppLabelsEnabled,
+                notificationCounts = uiState.notificationCounts,
+                accentColor = uiState.activeAccentColor,
                 isAmoledMode = uiState.isAmoledMode,
                 isLightMode = uiState.isLightMode
             )
@@ -2071,9 +2106,13 @@ fun HomeScreen(
                                         onDismissNotification = { viewModel.dismissNotification(it) },
                                         onOpenNotificationsHub = { viewModel.openNotificationsHub() },
                                         hostedWidgetIds = uiState.hostedWidgetIds,
+                                        hostedWidgetHeights = uiState.hostedWidgetHeights,
                                         appWidgetHost = appWidgetHost,
                                         appWidgetManager = appWidgetManager,
                                         onAddAppWidget = onAddAppWidget,
+                                        onResizeAppWidget = { widgetId, heightDp ->
+                                            viewModel.updateHostedWidgetHeight(widgetId, heightDp)
+                                        },
                                         onRemoveAppWidget = onRemoveAppWidget,
                                         isZenModeActive = uiState.isZenModeActive,
                                         zenModeEndTime = uiState.zenModeEndTime,
@@ -2236,6 +2275,8 @@ fun HomeScreen(
             TesseraLauncherUpdateDialog(
                 updateInfo = uiState.appUpdateInfo!!,
                 updateState = uiState.appUpdateState,
+                isLightMode = uiState.isLightMode,
+                isAmoledMode = uiState.isAmoledMode,
                 onDismiss = { viewModel.dismissAppUpdateDialog() },
                 onStartUpdate = { viewModel.startInAppUpdate(context) },
                 onCancelDownload = { viewModel.cancelInAppUpdate() },

@@ -101,7 +101,7 @@ fun AiResponseCard(
     val textSecondaryCol = if (isLightMode) LightTextSecondary else TextSecondary
 
     val providerHeader = if (provider.equals("GEMINI", true)) {
-        "GEMINI 2.5 FLASH"
+        "GEMINI 3.5 FLASH-LITE"
     } else {
         "GROQ LLAMA 3.3"
     }

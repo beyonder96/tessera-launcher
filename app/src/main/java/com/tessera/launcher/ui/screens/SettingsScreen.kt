@@ -1015,7 +1015,7 @@ fun SettingsScreen(
                         SettingsItemRow(
                             icon = Icons.Outlined.Search,
                             title = if (uiState.isMasterAccess) "Busca & IA" else "Busca",
-                            subtitle = if (uiState.isMasterAccess) "Fontes locais, web e provedor Gemini 3.8 Flash." else "Fontes locais do aparelho e busca na web.",
+                            subtitle = if (uiState.isMasterAccess) "Fontes locais, web e provedor Gemini 3.5 Flash-Lite." else "Fontes locais do aparelho e busca na web.",
                             onClick = { viewModel.navigateToSettingsSubScreen(SettingsSubScreen.SEARCH) },
                             isLight = isLight
                         )

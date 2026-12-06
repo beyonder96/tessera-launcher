@@ -61,7 +61,20 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.7](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.7)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.8](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.8)
+
+### 🆕 Novidades na v4.3.8
+- ✨ **Novos Modal Sheets Premium:**
+  - Menu de contexto do app (`AppContextMenu`), opções da Moldura de Foto (`PhotoWidget`) e modal de atualização agora usam modal sheets elegantes com tipografia editorial e suporte completo aos modos claro, escuro e AMOLED.
+- 🧩 **Widgets na Central:**
+  - Controles dedicados para aumentar e diminuir a altura de widgets de terceiros (como Gmail) na Central com atualização real de layout via `AppWidgetManager`.
+- ⏱️ **Modo Foco & Bem-Estar Digital:**
+  - Cálculo de tempo de tela alinhado ao Bem-Estar Digital (rastreamento preciso de transições intra-app, bloqueio de tela e fusão de intervalos).
+- 📁 **Pastas & Gaveta de Apps:**
+  - Renomeação inline de pastas diretamente na gaveta e ícones de pastas seguindo o formato, tema e badges da gaveta.
+  - Card da IA na gaveta agora é limpo automaticamente ao fechar a gaveta ou limpar a busca, e modelos Gemini atualizados para `gemini-3.5-flash-lite` com fallback automático.
+- 🛠️ **Correções de UX:**
+  - Corrigido o acionamento acidental do preview da barra de pesquisa ao retornar para a Home, e texto inicial do player de música na Central ajustado para "Conectar Música".
 
 ### 🆕 Novidades na v4.3.7
 - 🔍 **Barra de Pesquisa (Free & Pro + Preview):**
