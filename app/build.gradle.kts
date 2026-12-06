@@ -31,8 +31,8 @@ android {
         applicationId = "com.tessera.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 86
-        versionName = "4.3.8"
+        versionCode = 87
+        versionName = "4.3.9"
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
@@ -105,6 +105,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services.auth)
   implementation(libs.androidx.fragment)
   implementation(libs.google.identity.googleid)
+  implementation(libs.google.play.services.auth)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)

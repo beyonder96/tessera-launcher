@@ -116,5 +116,32 @@ class FuzzyAndSettingsSearchTest {
 
         val aiVisible = SettingsCatalog.search("gemini groq ia", includeAi = true)
         assertTrue(aiVisible.any { it.isAiOnly })
+
+        val commandsHidden = SettingsCatalog.search("comandos prefixos", includeAi = false)
+        assertFalse(commandsHidden.any { it.id == "commands_manage" })
+
+        val commandsVisible = SettingsCatalog.search("comandos prefixos", includeAi = true)
+        assertTrue(commandsVisible.any { it.id == "commands_manage" })
+
+        val devHiddenForUser = SettingsCatalog.search("depuracao diagnostico", includeAi = false)
+        assertFalse(devHiddenForUser.any { it.id == "developer_updates" })
+
+        val aboutVisibleForUser = SettingsCatalog.search("sobre mim", includeAi = false)
+        assertTrue(aboutVisibleForUser.any { it.id == "about_me" })
+
+        val devVisibleForMaster = SettingsCatalog.search("desenvolvedor diagnostico", includeAi = true)
+        assertTrue(devVisibleForMaster.any { it.id == "developer_updates" })
+    }
+
+    @Test
+    fun `omni search gates at-commands to master while keeping natural calculations open`() {
+        assertNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@calc 2+2", includeCommands = false))
+        assertNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@wa joao", includeCommands = false))
+        assertNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@gasto 25 almoco", includeCommands = false))
+
+        assertNotNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("2+2", includeCommands = false))
+        assertNotNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@calc 2+2", includeCommands = true))
+        assertNotNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@wa joao", includeCommands = true))
+        assertNotNull(com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate("@gasto 25 almoco", includeCommands = true))
     }
 }

@@ -1801,7 +1801,7 @@ private fun StandardLicenseStorefront(
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
                     ComparisonRow("Atalhos rápidos e fixação na Home", isFree = true, isPro = true, isLight = isLight)
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
-                    ComparisonRow("Omni-Search (@calc, @con, cálculos)", isFree = true, isPro = true, isLight = isLight)
+                    ComparisonRow("Omni-Search (cálculos, moedas, conversões)", isFree = true, isPro = true, isLight = isLight)
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
                     ComparisonRow("Modo Foco Zen e Temas Base", isFree = true, isPro = true, isLight = isLight)
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
@@ -1818,8 +1818,6 @@ private fun StandardLicenseStorefront(
                     ComparisonRow("Customização Visual (Borrão, Dock, Cores)", isFree = false, isPro = true, isLight = isLight)
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
                     ComparisonRow("Modo StandBy Pro (Música, Eventos, Pomodoro, Notif.)", isFree = false, isPro = true, isLight = isLight)
-                    HorizontalDivider(color = cardBorder, thickness = 1.dp)
-                    ComparisonRow("Personalização e Criação de Comandos (@)", isFree = false, isPro = true, isLight = isLight)
                     HorizontalDivider(color = cardBorder, thickness = 1.dp)
                     ComparisonRow("Backup e Restauração Completa (JSON)", isFree = false, isPro = true, isLight = isLight)
                 }

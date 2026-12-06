@@ -61,7 +61,15 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.8](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.8)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.9](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.9)
+
+### 🆕 Novidades na v4.3.9
+- ☁️ **Backup Automático no Google Drive:**
+  - Novo backup automático e criptografado na pasta privada do app (`appDataFolder`) no Google Drive, com sincronização periódica a cada 24h, envio automático após alterações de configuração e opção de backup/restauração manual em *Extras*.
+- ⚡ **Comandos Rápidos Exclusivos Master:**
+  - Gerenciamento de comandos rápidos e prefixos `@` (`@calc`, `@wa`, `@call`, `@gasto`, etc.) movidos exclusivamente para o acesso Master, mantendo cálculos e conversões naturais disponíveis para todos.
+- 🧑‍💻 **Desenvolvedor (Master) & Sobre mim:**
+  - Especificações técnicas e ferramentas de depuração agora são exclusivas para acesso Master; demais usuários visualizam apenas a tela **Sobre mim**.
 
 ### 🆕 Novidades na v4.3.8
 - ✨ **Novos Modal Sheets Premium:**

@@ -106,6 +106,8 @@ fun DeveloperScreen(
 ) {
     val context = LocalContext.current
     val isLight = uiState.isLightMode
+    // Ferramentas de desenvolvedor são exclusivas do Master; demais usuários veem só o "Sobre mim".
+    val isMaster = uiState.isMasterAccess
 
     val bg = if (isLight) LightBackground else AmoledBlack
     val cardBg = if (isLight) LightCardBackground else Color(0xFF0D0D11)
@@ -196,7 +198,7 @@ fun DeveloperScreen(
                 Spacer(modifier = Modifier.width(16.dp))
 
                 Text(
-                    text = "Desenvolvedor",
+                    text = if (isMaster) "Desenvolvedor" else "Sobre mim",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = textMain
@@ -324,6 +326,7 @@ fun DeveloperScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
+            if (isMaster) {
             // Seção: Informações Técnicas & Telemetria Zero
             Text(
                 text = "ESPECIFICAÇÕES DO SISTEMA",
@@ -457,6 +460,7 @@ fun DeveloperScreen(
                         isLight = isLight
                     )
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(48.dp))

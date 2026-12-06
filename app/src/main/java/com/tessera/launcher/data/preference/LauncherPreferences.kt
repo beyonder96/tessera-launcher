@@ -183,6 +183,12 @@ class LauncherPreferences(context: Context) {
         private const val KEY_GOOGLE_EMAIL = "google_account_email"
         private const val KEY_GOOGLE_NAME = "google_account_name"
 
+        // Backup Automático no Google Drive (appDataFolder)
+        private const val KEY_AUTO_DRIVE_BACKUP_ENABLED = "auto_drive_backup_enabled"
+        private const val KEY_LAST_DRIVE_BACKUP_AT = "last_drive_backup_at"
+        private const val KEY_LAST_DRIVE_BACKUP_ERROR = "last_drive_backup_error"
+        private const val KEY_DRIVE_BACKUP_ACCOUNT_EMAIL = "drive_backup_account_email"
+
         private val BACKUP_EXCLUDED_KEYS = setOf(
             "groq_api_key",
             KEY_GEMINI_API_KEY,
@@ -196,7 +202,11 @@ class LauncherPreferences(context: Context) {
             KEY_CUSTOM_WALLPAPER_PATH,
             KEY_CUSTOM_FONT_PATH,
             KEY_PRO_LICENSE_TOKEN,
-            KEY_GOOGLE_SUB
+            KEY_GOOGLE_SUB,
+            KEY_AUTO_DRIVE_BACKUP_ENABLED,
+            KEY_LAST_DRIVE_BACKUP_AT,
+            KEY_LAST_DRIVE_BACKUP_ERROR,
+            KEY_DRIVE_BACKUP_ACCOUNT_EMAIL
         )
 
     }
@@ -1091,6 +1101,62 @@ class LauncherPreferences(context: Context) {
 
     fun clearGoogleAccount() {
         secureVault.removeKeys(KEY_GOOGLE_SUB, KEY_GOOGLE_EMAIL, KEY_GOOGLE_NAME)
+    }
+
+    // Backup Automático no Google Drive
+    fun isAutoDriveBackupEnabled(): Boolean {
+        return prefs.getBoolean(KEY_AUTO_DRIVE_BACKUP_ENABLED, false)
+    }
+
+    fun setAutoDriveBackupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_DRIVE_BACKUP_ENABLED, enabled).apply()
+    }
+
+    fun getLastDriveBackupAt(): Long {
+        return prefs.getLong(KEY_LAST_DRIVE_BACKUP_AT, 0L)
+    }
+
+    fun setLastDriveBackupAt(timestampMs: Long) {
+        prefs.edit().putLong(KEY_LAST_DRIVE_BACKUP_AT, timestampMs).apply()
+    }
+
+    fun getLastDriveBackupError(): String? {
+        return prefs.getString(KEY_LAST_DRIVE_BACKUP_ERROR, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun setLastDriveBackupError(error: String?) {
+        prefs.edit().apply {
+            if (error.isNullOrBlank()) remove(KEY_LAST_DRIVE_BACKUP_ERROR)
+            else putString(KEY_LAST_DRIVE_BACKUP_ERROR, error)
+        }.apply()
+    }
+
+    fun getDriveBackupAccountEmail(): String? {
+        return prefs.getString(KEY_DRIVE_BACKUP_ACCOUNT_EMAIL, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun setDriveBackupAccountEmail(email: String?) {
+        val clean = email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        prefs.edit().apply {
+            if (clean == null) remove(KEY_DRIVE_BACKUP_ACCOUNT_EMAIL)
+            else putString(KEY_DRIVE_BACKUP_ACCOUNT_EMAIL, clean)
+        }.apply()
+    }
+
+    fun isBackupablePreferenceKey(key: String?): Boolean {
+        return !key.isNullOrBlank() && !shouldExcludeFromBackup(key)
+    }
+
+    fun registerBackupChangeListener(
+        listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterBackupChangeListener(
+        listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 }
 

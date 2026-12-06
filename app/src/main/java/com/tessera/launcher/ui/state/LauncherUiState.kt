@@ -391,6 +391,13 @@ data class LauncherUiState(
     val googleAccountName: String? = null,
     val isGoogleAuthLoading: Boolean = false,
     val googleAuthFeedback: String? = null,
+    val isAutoDriveBackupEnabled: Boolean = false,
+    val lastDriveBackupAt: Long = 0L,
+    val driveBackupAccountEmail: String? = null,
+    val isDriveBackupSyncing: Boolean = false,
+    val isDriveRestoring: Boolean = false,
+    val driveBackupMessage: String? = null,
+    val driveBackupError: String? = null,
     val matchingSettings: List<com.tessera.launcher.ui.components.SettingIndexItem> = emptyList()
 ) {
     val effectiveThemeMode: String

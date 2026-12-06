@@ -67,15 +67,17 @@ object OmniSearchEvaluator {
         }
     }
 
-    fun evaluate(rawQuery: String): OmniResult? {
+    fun evaluate(rawQuery: String, includeCommands: Boolean = true): OmniResult? {
         val query = rawQuery.trim()
         if (query.isBlank()) return null
 
         // 0. Super-Comandos do Ecossistema Tessera (Core ↔ Launcher)
-        evaluateTesseraEcosystem(query)?.let { return it }
+        evaluateTesseraEcosystem(query, allowAtCommands = includeCommands)?.let { return it }
 
-        // 1. Ações Rápidas (@wapp, @wa, @call)
-        evaluateAction(query)?.let { return it }
+        // 1. Ações Rápidas (@wapp, @wa, @call) — Exclusivo Master (Comandos)
+        if (includeCommands) {
+            evaluateAction(query)?.let { return it }
+        }
 
         // 2. Timer e Alarme Rápido (ex: "timer 5 min", "alarme 07:30")
         evaluateTimerAndAlarm(query)?.let { return it }
@@ -93,7 +95,7 @@ object OmniSearchEvaluator {
         evaluateUnit(query)?.let { return it }
 
         // 7. Cálculo Matemático Puro (ex: "12 * 45", "@calc 2^8")
-        evaluateMath(query)?.let { return it }
+        evaluateMath(query, allowCalcPrefix = includeCommands)?.let { return it }
 
         return null
     }
@@ -474,8 +476,9 @@ object OmniSearchEvaluator {
         return null
     }
 
-    private fun evaluateMath(query: String): OmniResult? {
+    private fun evaluateMath(query: String, allowCalcPrefix: Boolean = true): OmniResult? {
         val expr = if (query.startsWith("@calc", ignoreCase = true)) {
+            if (!allowCalcPrefix) return null
             query.substringAfter("calc", "").trim()
         } else {
             query
@@ -494,8 +497,9 @@ object OmniSearchEvaluator {
         return null
     }
 
-    private fun evaluateTesseraEcosystem(query: String): OmniResult? {
+    private fun evaluateTesseraEcosystem(query: String, allowAtCommands: Boolean = true): OmniResult? {
         val q = query.trim()
+        if (!allowAtCommands && q.startsWith("@")) return null
 
         // 1. Saldo & VR
         if (q.equals("saldo", ignoreCase = true) || q.equals("@saldo", ignoreCase = true)) {

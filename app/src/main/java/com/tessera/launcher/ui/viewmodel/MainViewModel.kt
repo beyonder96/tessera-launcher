@@ -393,7 +393,11 @@ class MainViewModel(
             isFirstGestureHintDismissed = preferences.isFirstGestureHintDismissed(),
             hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(appContext),
             googleAccountEmail = preferences.getGoogleAccountEmail(),
-            googleAccountName = preferences.getGoogleAccountName()
+            googleAccountName = preferences.getGoogleAccountName(),
+            isAutoDriveBackupEnabled = preferences.isAutoDriveBackupEnabled(),
+            lastDriveBackupAt = preferences.getLastDriveBackupAt(),
+            driveBackupAccountEmail = preferences.getDriveBackupAccountEmail() ?: preferences.getGoogleAccountEmail(),
+            driveBackupError = preferences.getLastDriveBackupError()
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -444,7 +448,25 @@ class MainViewModel(
     private var weatherFetchJob: Job? = null
     private var contactsSearchJob: Job? = null
     private var calendarRefreshJob: Job? = null
+    private var autoDriveBackupJob: Job? = null
     private var lastWeatherFetchTimeMs: Long = 0L
+
+    private enum class PendingDriveAction {
+        ENABLE_AUTO_AND_BACKUP,
+        BACKUP_NOW,
+        RESTORE_NOW
+    }
+    private var pendingDriveAction: PendingDriveAction? = null
+
+    private val driveBackupPrefListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (preferences.isBackupablePreferenceKey(key) &&
+                preferences.isAutoDriveBackupEnabled() &&
+                resolveEffectiveLicenseStatus().hasProAccess
+            ) {
+                scheduleDebouncedAutoDriveBackup()
+            }
+        }
 
     init {
         observeInstalledApps()
@@ -462,6 +484,13 @@ class MainViewModel(
         observeTesseraEcosystem()
         autoValidateSavedSubscriptionIfNeeded()
         checkUpdatesOnStartup()
+        preferences.registerBackupChangeListener(driveBackupPrefListener)
+        syncAutoDriveBackupScheduleOnStartup()
+    }
+
+    override fun onCleared() {
+        preferences.unregisterBackupChangeListener(driveBackupPrefListener)
+        super.onCleared()
     }
 
     fun onLauncherResumed(context: Context) {
@@ -483,6 +512,16 @@ class MainViewModel(
             state.isSystemWallpaperEnabled
         ) {
             loadWallpaper()
+        }
+        if (preferences.isAutoDriveBackupEnabled() &&
+            resolveEffectiveLicenseStatus().hasProAccess &&
+            com.tessera.launcher.data.helper.GoogleDriveBackupManager.shouldRunAutoBackup(
+                enabled = true,
+                lastBackupAtMs = preferences.getLastDriveBackupAt(),
+                nowMs = System.currentTimeMillis()
+            )
+        ) {
+            scheduleDebouncedAutoDriveBackup(delayMs = 3_000L)
         }
     }
 
@@ -923,9 +962,13 @@ class MainViewModel(
             return
         }
 
-        // 3. Calculadora: Ativada EXCLUSIVAMENTE via @calc <expressão>
-        val isCalcCommand = query.startsWith("@calc", ignoreCase = true) ||
+        val isMaster = _uiState.value.isMasterAccess
+
+        // 3. Calculadora por comando (@calc <expressão>) — Exclusivo Master
+        val isCalcCommand = isMaster && (
+            query.startsWith("@calc", ignoreCase = true) ||
                 query.startsWith("${symbol}calc", ignoreCase = true)
+        )
         val calcResult = if (isCalcCommand) {
             val expr = query.substringAfter("calc", "").trim()
             if (expr.isNotEmpty()) MathEvaluator.evaluate(expr) else null
@@ -953,10 +996,12 @@ class MainViewModel(
             return
         }
 
-        // 4. Comandos: Contatos via @con ou busca geral se habilitado (não buscar se for outro comando @)
-        val isContactsCommand = query.startsWith("@con", ignoreCase = true) ||
+        // 4. Comandos (Exclusivo Master): Contatos via @con ou busca geral se habilitado (não buscar se for outro comando)
+        val isContactsCommand = isMaster && (
+            query.startsWith("@con", ignoreCase = true) ||
                 query.startsWith("${symbol}con", ignoreCase = true)
-        val isOtherCommand = (query.startsWith("@") || query.startsWith(symbol)) && !isContactsCommand
+        )
+        val isOtherCommand = isMaster && (query.startsWith("@") || query.startsWith(symbol)) && !isContactsCommand
         val contactsQuery = if (isContactsCommand) {
             query.substringAfter("con", "").trim()
         } else {
@@ -970,7 +1015,7 @@ class MainViewModel(
         val settingsMatches = if (_uiState.value.isSettingsSearchEnabled) {
             searchAndDrawerDelegate.searchSettingsShortcuts(
                 query = query,
-                includeAi = _uiState.value.isMasterAccess,
+                includeAi = isMaster,
                 isCommandQuery = isOtherCommand || isContactsCommand
             )
         } else emptyList()
@@ -985,7 +1030,7 @@ class MainViewModel(
                     searchQuery = query,
                     calculatorResult = null,
                     omniSearchResult = if (hasQuery && !isOtherCommand) {
-                        com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
+                        com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query, includeCommands = isMaster)
                     } else null,
                     aiSearchResponse = if (hasQuery) it.aiSearchResponse else null,
                     aiSearchError = if (hasQuery) it.aiSearchError else null,
@@ -999,7 +1044,7 @@ class MainViewModel(
             }
         } else {
             val omniResult = if (hasQuery && !isOtherCommand) {
-                com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query)
+                com.tessera.launcher.data.helper.OmniSearchEvaluator.evaluate(query, includeCommands = isMaster)
             } else null
             _uiState.update {
                 it.copy(
@@ -1265,6 +1310,7 @@ class MainViewModel(
     }
 
     fun openSettingsAt(screen: SettingsSubScreen) {
+        if (screen == SettingsSubScreen.COMMANDS && !_uiState.value.isMasterAccess) return
         contactsSearchJob?.cancel()
         autoLaunchJob?.cancel()
         aiSearchJob?.cancel()
@@ -1295,6 +1341,7 @@ class MainViewModel(
     }
 
     fun navigateToSettingsSubScreen(screen: SettingsSubScreen) {
+        if (screen == SettingsSubScreen.COMMANDS && !_uiState.value.isMasterAccess) return
         _uiState.update { it.copy(currentSettingsScreen = screen) }
     }
 
@@ -1897,14 +1944,16 @@ class MainViewModel(
         }
     }
 
-    // Gestão de Comandos
+    // Gestão de Comandos (Exclusivo Master)
     fun removeCommand(id: String) {
+        if (!_uiState.value.isMasterAccess) return
         val current = _uiState.value.commandsList.filterNot { it.id == id }
         preferences.setCommandsRaw(serializeCommands(current))
         _uiState.update { it.copy(commandsList = current) }
     }
 
     fun addCommand(title: String, prefix: String, iconType: String = "tasks") {
+        if (!_uiState.value.isMasterAccess) return
         val current = _uiState.value.commandsList.toMutableList()
         val cleanPrefix = if (prefix.startsWith("@")) prefix else "@$prefix"
         current.add(
@@ -1920,6 +1969,7 @@ class MainViewModel(
     }
 
     fun editCommand(id: String, newTitle: String, newPrefix: String) {
+        if (!_uiState.value.isMasterAccess) return
         val symbol = _uiState.value.commandActivationSymbol.ifBlank { "@" }
         val cleanPrefix = if (newPrefix.startsWith(symbol) || newPrefix.startsWith("@") || newPrefix.startsWith("/") || newPrefix.startsWith("#") || newPrefix.startsWith("!")) {
             newPrefix
@@ -1934,6 +1984,7 @@ class MainViewModel(
     }
 
     fun setCommandActivationSymbol(symbol: String) {
+        if (!_uiState.value.isMasterAccess) return
         preferences.setCommandActivationSymbol(symbol)
         _uiState.update { it.copy(commandActivationSymbol = symbol) }
     }
@@ -3913,12 +3964,308 @@ class MainViewModel(
 
     fun signOutGoogleAccount() {
         preferences.clearGoogleAccount()
+        preferences.setAutoDriveBackupEnabled(false)
+        preferences.setDriveBackupAccountEmail(null)
+        preferences.setLastDriveBackupError(null)
+        com.tessera.launcher.data.service.GoogleDriveBackupScheduler.cancelPeriodic(appContext)
         _uiState.update {
             it.copy(
                 googleAccountEmail = null,
                 googleAccountName = null,
-                googleAuthFeedback = "Conta Google desconectada deste dispositivo."
+                googleAuthFeedback = "Conta Google desconectada deste dispositivo.",
+                isAutoDriveBackupEnabled = false,
+                driveBackupAccountEmail = null,
+                driveBackupError = null,
+                driveBackupMessage = null
             )
+        }
+    }
+
+    private fun syncAutoDriveBackupScheduleOnStartup() {
+        if (preferences.isAutoDriveBackupEnabled() && resolveEffectiveLicenseStatus().hasProAccess) {
+            com.tessera.launcher.data.service.GoogleDriveBackupScheduler.schedulePeriodic(appContext)
+            if (com.tessera.launcher.data.helper.GoogleDriveBackupManager.shouldRunAutoBackup(
+                    enabled = true,
+                    lastBackupAtMs = preferences.getLastDriveBackupAt(),
+                    nowMs = System.currentTimeMillis()
+                )
+            ) {
+                scheduleDebouncedAutoDriveBackup(delayMs = 8_000L)
+            }
+        } else {
+            com.tessera.launcher.data.service.GoogleDriveBackupScheduler.cancelPeriodic(appContext)
+        }
+    }
+
+    private fun scheduleDebouncedAutoDriveBackup(delayMs: Long = 12_000L) {
+        autoDriveBackupJob?.cancel()
+        autoDriveBackupJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (!preferences.isAutoDriveBackupEnabled()) return@launch
+            if (!resolveEffectiveLicenseStatus().hasProAccess) return@launch
+            if (!com.tessera.launcher.data.helper.GoogleDriveBackupManager.isNetworkAvailable(appContext)) return@launch
+
+            val accountEmail = preferences.getDriveBackupAccountEmail() ?: preferences.getGoogleAccountEmail()
+            when (val auth = com.tessera.launcher.data.helper.GoogleDriveBackupManager.requestDriveAccessToken(appContext, accountEmail)) {
+                is com.tessera.launcher.data.helper.DriveAuthResult.Authorized -> {
+                    executeDriveUpload(auth.accessToken, auth.accountEmail, silent = true)
+                }
+                is com.tessera.launcher.data.helper.DriveAuthResult.NeedsResolution -> {
+                    val msg = "Autorize o Google Drive em Geral & Backup."
+                    preferences.setLastDriveBackupError(msg)
+                    _uiState.update { it.copy(driveBackupError = msg) }
+                }
+                is com.tessera.launcher.data.helper.DriveAuthResult.Error -> {
+                    preferences.setLastDriveBackupError(auth.message)
+                    _uiState.update { it.copy(driveBackupError = auth.message) }
+                }
+            }
+        }
+    }
+
+    fun clearDriveBackupFeedback() {
+        _uiState.update { it.copy(driveBackupMessage = null) }
+    }
+
+    fun toggleAutoDriveBackup(
+        context: Context,
+        enabled: Boolean,
+        onNeedsResolution: (android.app.PendingIntent) -> Unit
+    ) {
+        if (!enabled) {
+            autoDriveBackupJob?.cancel()
+            preferences.setAutoDriveBackupEnabled(false)
+            preferences.setLastDriveBackupError(null)
+            com.tessera.launcher.data.service.GoogleDriveBackupScheduler.cancelPeriodic(appContext)
+            _uiState.update {
+                it.copy(
+                    isAutoDriveBackupEnabled = false,
+                    driveBackupError = null,
+                    driveBackupMessage = "Backup automático no Google Drive desativado."
+                )
+            }
+            return
+        }
+
+        requirePro("Backup Automático no Google Drive") {
+            startDriveAuthorizedFlow(
+                context = context,
+                action = PendingDriveAction.ENABLE_AUTO_AND_BACKUP,
+                onNeedsResolution = onNeedsResolution
+            )
+        }
+    }
+
+    fun backupToGoogleDriveNow(
+        context: Context,
+        onNeedsResolution: (android.app.PendingIntent) -> Unit
+    ) {
+        requirePro("Backup Automático no Google Drive") {
+            startDriveAuthorizedFlow(
+                context = context,
+                action = PendingDriveAction.BACKUP_NOW,
+                onNeedsResolution = onNeedsResolution
+            )
+        }
+    }
+
+    fun restoreFromGoogleDrive(
+        context: Context,
+        onNeedsResolution: (android.app.PendingIntent) -> Unit
+    ) {
+        requirePro("Backup Automático no Google Drive") {
+            startDriveAuthorizedFlow(
+                context = context,
+                action = PendingDriveAction.RESTORE_NOW,
+                onNeedsResolution = onNeedsResolution
+            )
+        }
+    }
+
+    private fun startDriveAuthorizedFlow(
+        context: Context,
+        action: PendingDriveAction,
+        onNeedsResolution: (android.app.PendingIntent) -> Unit
+    ) {
+        if (_uiState.value.isDriveBackupSyncing || _uiState.value.isDriveRestoring) return
+        pendingDriveAction = action
+        val isRestore = action == PendingDriveAction.RESTORE_NOW
+        _uiState.update {
+            it.copy(
+                isDriveBackupSyncing = !isRestore,
+                isDriveRestoring = isRestore,
+                driveBackupMessage = null,
+                driveBackupError = null
+            )
+        }
+        viewModelScope.launch {
+            val accountEmail = preferences.getDriveBackupAccountEmail() ?: preferences.getGoogleAccountEmail()
+            when (val auth = com.tessera.launcher.data.helper.GoogleDriveBackupManager.requestDriveAccessToken(context, accountEmail)) {
+                is com.tessera.launcher.data.helper.DriveAuthResult.Authorized -> {
+                    performDriveAction(action, auth.accessToken, auth.accountEmail)
+                }
+                is com.tessera.launcher.data.helper.DriveAuthResult.NeedsResolution -> {
+                    _uiState.update {
+                        it.copy(
+                            isDriveBackupSyncing = false,
+                            isDriveRestoring = false
+                        )
+                    }
+                    onNeedsResolution(auth.pendingIntent)
+                }
+                is com.tessera.launcher.data.helper.DriveAuthResult.Error -> {
+                    pendingDriveAction = null
+                    preferences.setLastDriveBackupError(auth.message)
+                    _uiState.update {
+                        it.copy(
+                            isDriveBackupSyncing = false,
+                            isDriveRestoring = false,
+                            driveBackupError = auth.message,
+                            driveBackupMessage = auth.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onDriveAuthResolutionResult(context: Context, data: android.content.Intent?) {
+        val action = pendingDriveAction ?: return
+        pendingDriveAction = null
+        val isRestore = action == PendingDriveAction.RESTORE_NOW
+        when (val auth = com.tessera.launcher.data.helper.GoogleDriveBackupManager.extractAuthFromIntent(context, data)) {
+            is com.tessera.launcher.data.helper.DriveAuthResult.Authorized -> {
+                _uiState.update {
+                    it.copy(
+                        isDriveBackupSyncing = !isRestore,
+                        isDriveRestoring = isRestore,
+                        driveBackupError = null
+                    )
+                }
+                viewModelScope.launch {
+                    performDriveAction(action, auth.accessToken, auth.accountEmail)
+                }
+            }
+            is com.tessera.launcher.data.helper.DriveAuthResult.NeedsResolution,
+            is com.tessera.launcher.data.helper.DriveAuthResult.Error -> {
+                val msg = (auth as? com.tessera.launcher.data.helper.DriveAuthResult.Error)?.message
+                    ?: "Autorização do Google Drive não concluída."
+                _uiState.update {
+                    it.copy(
+                        isDriveBackupSyncing = false,
+                        isDriveRestoring = false,
+                        driveBackupMessage = msg
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun performDriveAction(
+        action: PendingDriveAction,
+        accessToken: String,
+        accountEmail: String?
+    ) {
+        pendingDriveAction = null
+        when (action) {
+            PendingDriveAction.ENABLE_AUTO_AND_BACKUP -> {
+                preferences.setAutoDriveBackupEnabled(true)
+                if (!accountEmail.isNullOrBlank()) {
+                    preferences.setDriveBackupAccountEmail(accountEmail)
+                }
+                com.tessera.launcher.data.service.GoogleDriveBackupScheduler.schedulePeriodic(appContext)
+                _uiState.update {
+                    it.copy(
+                        isAutoDriveBackupEnabled = true,
+                        driveBackupAccountEmail = accountEmail ?: it.driveBackupAccountEmail
+                    )
+                }
+                executeDriveUpload(accessToken, accountEmail, silent = false)
+            }
+            PendingDriveAction.BACKUP_NOW -> {
+                executeDriveUpload(accessToken, accountEmail, silent = false)
+            }
+            PendingDriveAction.RESTORE_NOW -> {
+                executeDriveRestore(accessToken, accountEmail)
+            }
+        }
+    }
+
+    private suspend fun executeDriveUpload(
+        accessToken: String,
+        accountEmail: String?,
+        silent: Boolean
+    ) {
+        if (!accountEmail.isNullOrBlank()) {
+            preferences.setDriveBackupAccountEmail(accountEmail)
+        }
+        val json = preferences.exportBackupJson()
+        val result = com.tessera.launcher.data.helper.GoogleDriveBackupManager.uploadBackup(accessToken, json)
+        result.onSuccess {
+            val now = System.currentTimeMillis()
+            preferences.setLastDriveBackupAt(now)
+            preferences.setLastDriveBackupError(null)
+            _uiState.update { state ->
+                state.copy(
+                    isDriveBackupSyncing = false,
+                    lastDriveBackupAt = now,
+                    driveBackupAccountEmail = accountEmail ?: state.driveBackupAccountEmail,
+                    driveBackupError = null,
+                    driveBackupMessage = if (silent) state.driveBackupMessage else "Backup salvo no Google Drive!"
+                )
+            }
+        }.onFailure { err ->
+            val msg = err.localizedMessage ?: "Falha ao enviar backup para o Google Drive."
+            preferences.setLastDriveBackupError(msg)
+            _uiState.update {
+                it.copy(
+                    isDriveBackupSyncing = false,
+                    driveBackupError = msg,
+                    driveBackupMessage = if (silent) it.driveBackupMessage else msg
+                )
+            }
+        }
+    }
+
+    private suspend fun executeDriveRestore(
+        accessToken: String,
+        accountEmail: String?
+    ) {
+        if (!accountEmail.isNullOrBlank()) {
+            preferences.setDriveBackupAccountEmail(accountEmail)
+        }
+        val download = com.tessera.launcher.data.helper.GoogleDriveBackupManager.downloadLatestBackup(accessToken)
+        download.onSuccess { (_, json) ->
+            val imported = preferences.importBackupJson(json)
+            if (imported) {
+                reloadAllSettings()
+                _uiState.update { state ->
+                    state.copy(
+                        isDriveRestoring = false,
+                        driveBackupAccountEmail = accountEmail ?: state.driveBackupAccountEmail,
+                        driveBackupError = null,
+                        driveBackupMessage = "Configurações restauradas do Google Drive!"
+                    )
+                }
+            } else {
+                val msg = "O arquivo de backup no Google Drive é inválido."
+                _uiState.update {
+                    it.copy(
+                        isDriveRestoring = false,
+                        driveBackupError = msg,
+                        driveBackupMessage = msg
+                    )
+                }
+            }
+        }.onFailure { err ->
+            val msg = err.localizedMessage ?: "Falha ao restaurar backup do Google Drive."
+            _uiState.update {
+                it.copy(
+                    isDriveRestoring = false,
+                    driveBackupError = msg,
+                    driveBackupMessage = msg
+                )
+            }
         }
     }
 

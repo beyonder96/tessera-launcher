@@ -1055,9 +1055,24 @@ fun HomeScreen(
                                     uiState.searchQuery.startsWith("@groq", ignoreCase = true)
                                 )
 
-                                // Se a busca tiver IA, contatos, configurações, calculadora ou pasta, exibe esses resultados
+                                val cmdSymbol = uiState.commandActivationSymbol.ifBlank { "@" }
+                                val isCalcModeEmpty = uiState.isMasterAccess && (
+                                    uiState.calculatorResult != null ||
+                                        uiState.searchQuery.startsWith("@calc", ignoreCase = true) ||
+                                        uiState.searchQuery.startsWith("${cmdSymbol}calc", ignoreCase = true)
+                                )
+                                val isContactsModeEmpty = uiState.isMasterAccess && (
+                                    uiState.searchQuery.startsWith("@con", ignoreCase = true) ||
+                                        uiState.searchQuery.startsWith("${cmdSymbol}con", ignoreCase = true)
+                                )
+                                val showCommandsChipsEmpty = uiState.isMasterAccess && !isCalcModeEmpty && !isContactsModeEmpty && !isAiCommand &&
+                                    (uiState.searchQuery.startsWith("@") || uiState.searchQuery.startsWith(cmdSymbol)) &&
+                                    !uiState.searchQuery.contains(" ")
+
+                                // Se a busca tiver IA, comandos, contatos, configurações, calculadora ou pasta, exibe esses resultados
                                 if (isAiSearchActive ||
                                     isAiCommand ||
+                                    showCommandsChipsEmpty ||
                                     uiState.omniSearchResult != null ||
                                     uiState.calculatorResult != null ||
                                     uiState.matchingContacts.isNotEmpty() ||
@@ -1072,6 +1087,18 @@ fun HomeScreen(
                                               .nestedScroll(drawerKeyboardDismissNestedScroll),
                                           verticalArrangement = Arrangement.Bottom
                                       ) {
+                                        // Chips de Comandos (Exclusivo Master)
+                                        if (showCommandsChipsEmpty) {
+                                            item(key = "commands_chips_empty") {
+                                                CommandsChipsRow(
+                                                    commandsList = uiState.commandsList,
+                                                    onChipClick = { prefix ->
+                                                        viewModel.onSearchQueryChange(prefix)
+                                                    }
+                                                )
+                                            }
+                                        }
+
                                         // Resposta IA (Gemini / Groq)
                                         if (isAiSearchActive) {
                                             item(key = "ai_response_card") {
@@ -1233,9 +1260,17 @@ fun HomeScreen(
                                          .nestedScroll(drawerKeyboardDismissNestedScroll),
                                      verticalArrangement = if (uiState.searchQuery.isNotEmpty()) Arrangement.Bottom else Arrangement.Top
                                  ) {
-                                    // Modo Calculadora isolado (@calc)
-                                    val isCalcMode = uiState.calculatorResult != null || uiState.searchQuery.startsWith("@calc", ignoreCase = true)
-                                    val isContactsMode = uiState.searchQuery.startsWith("@con", ignoreCase = true)
+                                    // Modo Calculadora isolado (@calc) e Contatos (@con) — Exclusivo Master
+                                    val cmdSymbol = uiState.commandActivationSymbol.ifBlank { "@" }
+                                    val isCalcMode = uiState.isMasterAccess && (
+                                        uiState.calculatorResult != null ||
+                                            uiState.searchQuery.startsWith("@calc", ignoreCase = true) ||
+                                            uiState.searchQuery.startsWith("${cmdSymbol}calc", ignoreCase = true)
+                                    )
+                                    val isContactsMode = uiState.isMasterAccess && (
+                                        uiState.searchQuery.startsWith("@con", ignoreCase = true) ||
+                                            uiState.searchQuery.startsWith("${cmdSymbol}con", ignoreCase = true)
+                                    )
                                     val isAiCommand = uiState.isMasterAccess && (
                                         uiState.searchQuery.contains("@ai", ignoreCase = true) ||
                                         uiState.searchQuery.contains("@gemini", ignoreCase = true) ||
@@ -1269,9 +1304,10 @@ fun HomeScreen(
                                         }
                                     }
 
-                                    // Chips de Comandos quando digitar @ isolado ou prefixo inicial sem espaço
-                                    val showCommandsChips = !isCalcMode && !isContactsMode && !isAiCommand &&
-                                            (uiState.searchQuery == "@" || (uiState.searchQuery.startsWith("@") && !uiState.searchQuery.contains(" ")))
+                                    // Chips de Comandos (Exclusivo Master) quando digitar @ ou símbolo de ativação
+                                    val showCommandsChips = uiState.isMasterAccess && !isCalcMode && !isContactsMode && !isAiCommand &&
+                                            (uiState.searchQuery.startsWith("@") || uiState.searchQuery.startsWith(cmdSymbol)) &&
+                                            !uiState.searchQuery.contains(" ")
 
                                     if (showCommandsChips) {
                                         item(key = "commands_chips") {

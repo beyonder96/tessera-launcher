@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.tessera.launcher.ui.components.SubscriptionMicroTag
+import com.tessera.launcher.ui.components.SubscriptionMicroTagLabel
 import com.tessera.launcher.ui.state.CommandItem
 import com.tessera.launcher.ui.state.LauncherUiState
 import com.tessera.launcher.ui.theme.CardShape
@@ -95,6 +96,10 @@ fun CommandsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!uiState.isMasterAccess) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showSymbolDialog by remember { mutableStateOf(false) }
@@ -167,7 +172,11 @@ fun CommandsScreen(
                     color = secondaryTextColor,
                     textAlign = TextAlign.Center
                 )
-                SubscriptionMicroTag(licenseStatus = uiState.licenseStatus, isLightMode = isLight)
+                SubscriptionMicroTagLabel(
+                    label = "MASTER",
+                    isTrial = false,
+                    isLightMode = isLight
+                )
             }
         }
 
@@ -201,7 +210,7 @@ fun CommandsScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { viewModel.requirePro("Comandos Personalizados") { showSymbolDialog = true } }
+                            onClick = { showSymbolDialog = true }
                         )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -273,8 +282,8 @@ fun CommandsScreen(
                     uiState.commandsList.forEachIndexed { index, item ->
                         CommandRowItem(
                             item = item,
-                            onEdit = { viewModel.requirePro("Comandos Personalizados") { editingCommand = item } },
-                            onDelete = { viewModel.requirePro("Comandos Personalizados") { viewModel.removeCommand(item.id) } },
+                            onEdit = { editingCommand = item },
+                            onDelete = { viewModel.removeCommand(item.id) },
                             isLight = isLight,
                             iconBg = iconBg,
                             chipBg = chipBg,
@@ -292,7 +301,7 @@ fun CommandsScreen(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { viewModel.requirePro("Comandos Personalizados") { showAddDialog = true } }
+                                onClick = { showAddDialog = true }
                             )
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
@@ -209,12 +210,18 @@ fun SettingsScreen(
             return
         }
         SettingsSubScreen.COMMANDS -> {
-            CommandsScreen(
-                viewModel = viewModel,
-                uiState = uiState,
-                onBack = { viewModel.navigateBackSettings() },
-                modifier = modifier
-            )
+            if (uiState.isMasterAccess) {
+                CommandsScreen(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    onBack = { viewModel.navigateBackSettings() },
+                    modifier = modifier
+                )
+            } else {
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    viewModel.navigateBackSettings()
+                }
+            }
             return
         }
         SettingsSubScreen.DEVELOPER -> {
@@ -1083,18 +1090,18 @@ fun SettingsScreen(
                         isTrialTag = isTrialTag
                     )
 
-                    ItemDivider(isLight = isLight)
+                    if (uiState.isMasterAccess) {
+                        ItemDivider(isLight = isLight)
 
-                    // 2. Comandos Rápidos
-                    SettingsItemRow(
-                        icon = Icons.Outlined.Code,
-                        title = "Comandos Rápidos",
-                        subtitle = "Prefixos dinâmicos como @con, @calc e atalhos.",
-                        onClick = { viewModel.navigateToSettingsSubScreen(SettingsSubScreen.COMMANDS) },
-                        isLight = isLight,
-                        badgeTag = subTag,
-                        isTrialTag = isTrialTag
-                    )
+                        // 2. Comandos Rápidos (Exclusivo Master)
+                        SettingsItemRow(
+                            icon = Icons.Outlined.Code,
+                            title = "Comandos Rápidos",
+                            subtitle = "Prefixos dinâmicos como @con, @calc e atalhos.",
+                            onClick = { viewModel.navigateToSettingsSubScreen(SettingsSubScreen.COMMANDS) },
+                            isLight = isLight
+                        )
+                    }
 
                     ItemDivider(isLight = isLight)
 
@@ -1190,11 +1197,12 @@ fun SettingsScreen(
 
                     ItemDivider(isLight = isLight)
 
-                    // 3. Desenvolvedor
+                    // 3. Desenvolvedor (Master) / Sobre mim (demais usuários)
                     SettingsItemRow(
-                        icon = Icons.Outlined.Code,
-                        title = "Desenvolvedor",
-                        subtitle = "Depuração avançada, logs e informações do build.",
+                        icon = if (uiState.isMasterAccess) Icons.Outlined.Code else Icons.Outlined.Info,
+                        title = if (uiState.isMasterAccess) "Desenvolvedor" else "Sobre mim",
+                        subtitle = if (uiState.isMasterAccess) "Depuração avançada, logs e informações do build."
+                        else "Quem está por trás do Tessera e o propósito do projeto.",
                         onClick = { viewModel.navigateToSettingsSubScreen(SettingsSubScreen.DEVELOPER) },
                         isLight = isLight
                     )

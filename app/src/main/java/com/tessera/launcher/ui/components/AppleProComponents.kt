@@ -1073,8 +1073,8 @@ fun AppleProPrivilegesBento(
             if (isMaster) {
                 BentoPrivilegeItem(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = "Motor IA Master",
-                    subtitle = "Busca IA, resumos no feed e ferramentas Master.",
+                    title = "Motor IA & Comandos",
+                    subtitle = "Busca IA, comandos @, resumos no feed e ferramentas Master.",
                     tintDark = CupertinoIndigo,
                     tintLight = Color(0xFF4F46E5)
                 )
@@ -1082,7 +1082,7 @@ fun AppleProPrivilegesBento(
                 BentoPrivilegeItem(
                     icon = Icons.Outlined.TouchApp,
                     title = "Gestos & Backup",
-                    subtitle = "11 gestos personalizados, comandos @ e JSON.",
+                    subtitle = "11 gestos personalizados e backup completo em JSON.",
                     tintDark = Color(0xFFA78BFA),
                     tintLight = Color(0xFF7C3AED)
                 )

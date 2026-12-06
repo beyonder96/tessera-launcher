@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Opacity
 import androidx.compose.material.icons.outlined.Palette
@@ -105,7 +106,8 @@ data class SettingIndexItem(
     val targetSubScreen: SettingsSubScreen,
     val icon: ImageVector,
     val keywords: List<String>,
-    val isAiOnly: Boolean = false
+    val isAiOnly: Boolean = false,
+    val isMasterOnly: Boolean = false
 )
 
 /**
@@ -290,7 +292,7 @@ object SettingsCatalog {
             keywords = listOf("pastas", "folders", "agrupar", "organizacao", "criar pasta", "adicionar apps na pasta")
         ),
 
-        // 8. Comandos Rápidos
+        // 8. Comandos Rápidos (Exclusivo Master)
         SettingIndexItem(
             id = "commands_manage",
             title = "Comandos & Atalhos Rápidos",
@@ -298,7 +300,8 @@ object SettingsCatalog {
             sectionName = "Comandos",
             targetSubScreen = SettingsSubScreen.COMMANDS,
             icon = Icons.Outlined.Code,
-            keywords = listOf("comandos", "atalhos", "prefixos", "@calc", "@con", "simbolo de comando")
+            keywords = listOf("comandos", "atalhos", "prefixos", "@calc", "@con", "simbolo de comando"),
+            isMasterOnly = true
         ),
 
         // 9. Aplicativos Ocultos
@@ -323,15 +326,38 @@ object SettingsCatalog {
             keywords = listOf("permissoes", "launcher padrao", "acessibilidade", "notificacoes", "contatos", "calendario")
         ),
 
-        // 11. Desenvolvedor & Atualizações
+        // 11. Desenvolvedor & Atualizações (exclusivo Master)
         SettingIndexItem(
             id = "developer_updates",
-            title = "Atualizações & Versão do Launcher",
-            description = "Verificar novidades via GitHub Releases, fazer backup e restaurar configurações.",
+            title = "Desenvolvedor & Diagnóstico",
+            description = "Especificações do build, diagnóstico do sistema e ações de depuração.",
             sectionName = "Sobre & Sistema",
             targetSubScreen = SettingsSubScreen.DEVELOPER,
             icon = Icons.Outlined.Tune,
-            keywords = listOf("atualizacoes", "updates", "versao", "github", "release", "backup", "restaurar", "sobre")
+            keywords = listOf("desenvolvedor", "depuracao", "debug", "diagnostico", "logs", "build", "versao", "github"),
+            isMasterOnly = true
+        ),
+
+        // 11a. Sobre mim (todos os usuários)
+        SettingIndexItem(
+            id = "about_me",
+            title = "Sobre mim",
+            description = "Quem está por trás do Tessera e o propósito do projeto.",
+            sectionName = "Sobre & Sistema",
+            targetSubScreen = SettingsSubScreen.DEVELOPER,
+            icon = Icons.Outlined.Info,
+            keywords = listOf("sobre mim", "sobre", "criador", "autor", "desenvolvedor", "versao")
+        ),
+
+        // 11b. Backup Automático no Google Drive & JSON
+        SettingIndexItem(
+            id = "drive_backup",
+            title = "Backup Automático (Google Drive & JSON)",
+            description = "Ativar sincronização automática no Google Drive, exportar ou restaurar configurações.",
+            sectionName = "Geral & Backup",
+            targetSubScreen = SettingsSubScreen.EXTRAS,
+            icon = Icons.Outlined.Tune,
+            keywords = listOf("backup", "google drive", "drive", "nuvem", "automatico", "restaurar", "exportar", "json")
         ),
 
         // 12. Feedback & Suporte (Acesso Aberto)
@@ -355,7 +381,7 @@ object SettingsCatalog {
      * Busca rápida e ranqueada por correspondência de termos e sinônimos.
      */
     fun search(query: String, includeAi: Boolean = false): List<SettingIndexItem> {
-        val pool = if (includeAi) items else items.filter { !it.isAiOnly }
+        val pool = if (includeAi) items else items.filter { !it.isAiOnly && !it.isMasterOnly }
         val clean = removeAccents(query.trim())
         if (clean.isBlank()) return pool
 
