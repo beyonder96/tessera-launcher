@@ -7,8 +7,9 @@
  *   - MP_WEBHOOK_SECRET            : Assinatura secreta de Webhooks do Mercado Pago (obrigatória — fail-closed)
  *
  * Secrets opcionais para disparo transacional do código OTP de restauração e OAuth:
- *   - RESEND_API_KEY               : Chave da API Resend para envio do código de 6 dígitos por e-mail
- *   - OTP_SENDER_EMAIL             : Remetente verificado no Resend (ex: Tessera Launcher <noreply@seudominio.com>)
+ *   - BREVO_API_KEY                : Chave da API Brevo (300 e-mails/dia grátis, sem exigir domínio próprio)
+ *   - RESEND_API_KEY               : Chave da API Resend (alternativa ao Brevo)
+ *   - OTP_SENDER_EMAIL             : Remetente verificado na Brevo/Resend (ex: Tessera Launcher <seuemail@gmail.com>)
  *   - PUBLIC_WORKER_ORIGIN         : Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
  */
 
@@ -627,6 +628,112 @@ async function reconcilePendingLicensesForEmail(email, env, now) {
   return null;
 }
 
+function parseSenderIdentity(rawSender, defaultName = "Tessera Launcher") {
+  const clean = String(rawSender || "").trim();
+  const match = clean.match(/^(.+?)\s*<([^<>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].trim().replace(/^["']|["']$/g, "") || defaultName,
+      email: normalizeEmail(match[2])
+    };
+  }
+  return {
+    name: defaultName,
+    email: normalizeEmail(clean)
+  };
+}
+
+async function extractEmailProviderError(res) {
+  let detail = `HTTP ${res.status}`;
+  try {
+    const errJson = await res.json();
+    if (errJson?.message) detail = errJson.message;
+    else if (errJson?.error) detail = String(errJson.error);
+  } catch {
+    // ignora erro de parse
+  }
+  return detail;
+}
+
+async function sendOtpEmail(toEmail, otpCode, env) {
+  const subject = "Seu código de restauração — Tessera Pro";
+  const textContent = `Seu código de verificação para restaurar o Tessera Pro é: ${otpCode}\nVálido por 10 minutos.`;
+
+  const brevoApiKey = String(env.BREVO_API_KEY || "").trim();
+  if (brevoApiKey) {
+    const sender = parseSenderIdentity(env.OTP_SENDER_EMAIL);
+    if (!isValidEmail(sender.email)) {
+      return {
+        ok: false,
+        status: 500,
+        error: "Configure OTP_SENDER_EMAIL com o e-mail remetente verificado na Brevo (ex: Tessera Launcher <seuemail@gmail.com>)."
+      };
+    }
+
+    const brevoRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": brevoApiKey,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({
+        sender: {
+          name: sender.name,
+          email: sender.email
+        },
+        to: [{ email: toEmail }],
+        subject,
+        textContent
+      })
+    });
+
+    if (!brevoRes.ok) {
+      const detail = await extractEmailProviderError(brevoRes);
+      return {
+        ok: false,
+        status: 502,
+        error: `Falha ao enviar o e-mail de verificação (${detail}).`
+      };
+    }
+    return { ok: true };
+  }
+
+  const resendApiKey = String(env.RESEND_API_KEY || "").trim();
+  if (resendApiKey) {
+    const senderEmail = String(env.OTP_SENDER_EMAIL || "").trim() || "Tessera Launcher <onboarding@resend.dev>";
+    const resendRes = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${resendApiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from: senderEmail,
+        to: [toEmail],
+        subject,
+        text: textContent
+      })
+    });
+
+    if (!resendRes.ok) {
+      const detail = await extractEmailProviderError(resendRes);
+      return {
+        ok: false,
+        status: 502,
+        error: `Falha ao enviar o e-mail de verificação (${detail}).`
+      };
+    }
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    status: 500,
+    error: "Serviço de envio de e-mail não configurado no servidor (BREVO_API_KEY ou RESEND_API_KEY ausente)."
+  };
+}
+
 async function handleRequestRestoreOtp(request, env) {
   let body;
   try {
@@ -669,10 +776,9 @@ async function handleRequestRestoreOtp(request, env) {
     });
   }
 
-  const resendApiKey = String(env.RESEND_API_KEY || "").trim();
-  if (!resendApiKey) {
+  if (!String(env.BREVO_API_KEY || "").trim() && !String(env.RESEND_API_KEY || "").trim()) {
     return jsonResponse({
-      error: "Serviço de envio de e-mail não configurado no servidor (RESEND_API_KEY ausente)."
+      error: "Serviço de envio de e-mail não configurado no servidor (BREVO_API_KEY ou RESEND_API_KEY ausente)."
     }, 500);
   }
 
@@ -691,34 +797,10 @@ async function handleRequestRestoreOtp(request, env) {
        requested_at = excluded.requested_at`
   ).bind(email, codeHash, now + OTP_TTL_MS, now).run();
 
-  const senderEmail = String(env.OTP_SENDER_EMAIL || "").trim() || "Tessera Launcher <onboarding@resend.dev>";
-  const resendRes = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${resendApiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      from: senderEmail,
-      to: [email],
-      subject: "Seu código de restauração — Tessera Pro",
-      text: `Seu código de verificação para restaurar o Tessera Pro é: ${otpCode}\nVálido por 10 minutos.`
-    })
-  });
-
-  if (!resendRes.ok) {
+  const sendResult = await sendOtpEmail(email, otpCode, env);
+  if (!sendResult.ok) {
     await env.DB.prepare("DELETE FROM restore_otp_codes WHERE email = ?").bind(email).run();
-    let resendDetail = `HTTP ${resendRes.status}`;
-    try {
-      const resendErr = await resendRes.json();
-      if (resendErr?.message) resendDetail = resendErr.message;
-      else if (resendErr?.error) resendDetail = String(resendErr.error);
-    } catch {
-      // ignora erro de parse
-    }
-    return jsonResponse({
-      error: `Falha ao enviar o e-mail de verificação (${resendDetail}).`
-    }, 502);
+    return jsonResponse({ error: sendResult.error }, sendResult.status);
   }
 
   return jsonResponse({

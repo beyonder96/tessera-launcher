@@ -55,13 +55,14 @@ jobs:
           fi
           npx --yes wrangler d1 execute tessera-licenses-db --remote --file=schema.sql
 
-      - name: Sync Worker secrets (Mercado Pago, ECDSA, Resend, Google Auth)
+      - name: Sync Worker secrets (Mercado Pago, ECDSA, Brevo/Resend, Google Auth)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MP_ACCESS_TOKEN: ${{ secrets.MP_ACCESS_TOKEN }}
           LICENSE_PRIVATE_KEY_PKCS8_PEM: ${{ secrets.LICENSE_PRIVATE_KEY_PKCS8_PEM }}
           MP_WEBHOOK_SECRET: ${{ secrets.MP_WEBHOOK_SECRET }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           OTP_SENDER_EMAIL: ${{ secrets.OTP_SENDER_EMAIL }}
           PUBLIC_WORKER_ORIGIN: ${{ secrets.PUBLIC_WORKER_ORIGIN }}
@@ -87,6 +88,7 @@ jobs:
           sync_secret "MP_ACCESS_TOKEN" "${MP_ACCESS_TOKEN:-}" "true"
           sync_secret "LICENSE_PRIVATE_KEY_PKCS8_PEM" "${LICENSE_PRIVATE_KEY_PKCS8_PEM:-}" "true"
           sync_secret "MP_WEBHOOK_SECRET" "${MP_WEBHOOK_SECRET:-}" "true"
+          sync_secret "BREVO_API_KEY" "${BREVO_API_KEY:-}" "false"
           sync_secret "RESEND_API_KEY" "${RESEND_API_KEY:-}" "false"
           sync_secret "OTP_SENDER_EMAIL" "${OTP_SENDER_EMAIL:-}" "false"
           sync_secret "PUBLIC_WORKER_ORIGIN" "${PUBLIC_WORKER_ORIGIN:-}" "false"

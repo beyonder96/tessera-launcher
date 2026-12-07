@@ -42,11 +42,14 @@ npx wrangler secret put MP_WEBHOOK_SECRET
 # Cole a "Assinatura secreta" gerada em Configuração de webhooks no Mercado Pago (obrigatória para /api/webhook)
 
 # Opcionais / recomendados:
+npx wrangler secret put BREVO_API_KEY
+# Chave da API Brevo (300 e-mails/dia grátis para qualquer cliente usando seu próprio e-mail remetente, sem precisar de domínio)
+
 npx wrangler secret put RESEND_API_KEY
-# Chave da API Resend para envio do código OTP de 6 dígitos na restauração por e-mail
+# Chave da API Resend (alternativa ao Brevo)
 
 npx wrangler secret put OTP_SENDER_EMAIL
-# Remetente verificado no Resend (ex: Tessera Launcher <noreply@seudominio.com>). Sem domínio próprio, o padrão usa onboarding@resend.dev (restrito ao e-mail dono da conta Resend)
+# Remetente verificado na Brevo ou Resend (ex: Tessera Launcher <seuemail@gmail.com>)
 
 npx wrangler secret put PUBLIC_WORKER_ORIGIN
 # Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
@@ -55,7 +58,7 @@ npx wrangler secret put GOOGLE_WEB_CLIENT_ID
 # Web Client ID do Google OAuth para validação do login com Google
 ```
 
-> **Deploy automático via GitHub Actions:** o workflow `.github/workflows/deploy-backend.yml` sincroniza automaticamente esses secrets sempre que cadastrados em **GitHub → Settings → Secrets and variables → Actions** com os nomes `MP_ACCESS_TOKEN`, `LICENSE_PRIVATE_KEY_PKCS8_PEM`, `MP_WEBHOOK_SECRET`, `RESEND_API_KEY`, `OTP_SENDER_EMAIL`, `PUBLIC_WORKER_ORIGIN` e `TESSERA_GOOGLE_WEB_CLIENT_ID` (além de `CLOUDFLARE_API_TOKEN` e opcionalmente `CLOUDFLARE_ACCOUNT_ID`).
+> **Deploy automático via GitHub Actions:** o workflow `.github/workflows/deploy-backend.yml` sincroniza automaticamente esses secrets sempre que cadastrados em **GitHub → Settings → Secrets and variables → Actions** com os nomes `MP_ACCESS_TOKEN`, `LICENSE_PRIVATE_KEY_PKCS8_PEM`, `MP_WEBHOOK_SECRET`, `BREVO_API_KEY`, `RESEND_API_KEY`, `OTP_SENDER_EMAIL`, `PUBLIC_WORKER_ORIGIN` e `TESSERA_GOOGLE_WEB_CLIENT_ID` (além de `CLOUDFLARE_API_TOKEN` e opcionalmente `CLOUDFLARE_ACCOUNT_ID`).
 
 ### 4. Fazer Deploy
 ```powershell
