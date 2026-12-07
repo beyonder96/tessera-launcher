@@ -115,14 +115,16 @@ fun TesseraCheckoutModal(
     activeSession: CheckoutSession?,
     isCreatingCheckout: Boolean,
     isRestoringPurchase: Boolean,
+    isRestoreOtpSent: Boolean = false,
     checkoutMessage: String?,
+    isCheckoutMessageError: Boolean = true,
     isLightMode: Boolean,
     isAmoledMode: Boolean,
     accentColor: Color,
     onStartCheckout: (planId: String, email: String, method: String, onOpenExternalUrl: (String) -> Unit) -> Unit,
     onCheckPaymentNow: () -> Unit,
     onBackToPlans: () -> Unit,
-    onRestorePurchase: (email: String) -> Unit,
+    onRestorePurchase: (email: String, otpCode: String) -> Unit,
     onClearLicense: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -170,12 +172,21 @@ fun TesseraCheckoutModal(
     var emailInput by rememberSaveable { mutableStateOf(licenseInfo.licensedEmail.orEmpty()) }
     var showRestoreSection by rememberSaveable { mutableStateOf(false) }
     var restoreEmailInput by rememberSaveable { mutableStateOf(licenseInfo.licensedEmail.orEmpty()) }
+    var restoreOtpInput by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(licenseInfo.licensedEmail) {
         val saved = licenseInfo.licensedEmail.orEmpty()
         if (saved.isNotBlank()) {
             if (emailInput.isBlank()) emailInput = saved
             if (restoreEmailInput.isBlank()) restoreEmailInput = saved
+        }
+    }
+
+    LaunchedEffect(isRestoreOtpSent) {
+        if (!isRestoreOtpSent) {
+            restoreOtpInput = ""
+        } else {
+            showRestoreSection = true
         }
     }
 
@@ -258,6 +269,7 @@ fun TesseraCheckoutModal(
                         onEmailChange = { emailInput = it },
                         isCreatingCheckout = isCreatingCheckout,
                         isRestoringPurchase = isRestoringPurchase,
+                        isRestoreOtpSent = isRestoreOtpSent,
                         showRestoreSection = showRestoreSection,
                         onToggleRestoreSection = {
                             if (!showRestoreSection && restoreEmailInput.isBlank() && emailInput.isNotBlank()) {
@@ -267,7 +279,12 @@ fun TesseraCheckoutModal(
                         },
                         restoreEmailInput = restoreEmailInput,
                         onRestoreEmailChange = { restoreEmailInput = it },
+                        restoreOtpInput = restoreOtpInput,
+                        onRestoreOtpChange = { raw ->
+                            restoreOtpInput = raw.filter { ch -> ch.isDigit() }.take(6)
+                        },
                         checkoutMessage = checkoutMessage,
+                        isCheckoutMessageError = isCheckoutMessageError,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         primaryText = primaryText,
@@ -283,7 +300,11 @@ fun TesseraCheckoutModal(
                             onStartCheckout(selectedPlanId, emailInput, "card", openUrl)
                         },
                         onRestore = {
-                            onRestorePurchase(restoreEmailInput)
+                            onRestorePurchase(restoreEmailInput, restoreOtpInput)
+                        },
+                        onResendOtp = {
+                            restoreOtpInput = ""
+                            onRestorePurchase(restoreEmailInput, "")
                         }
                     )
                 }
@@ -676,11 +697,15 @@ private fun PlanSelectionContent(
     onEmailChange: (String) -> Unit,
     isCreatingCheckout: Boolean,
     isRestoringPurchase: Boolean,
+    isRestoreOtpSent: Boolean,
     showRestoreSection: Boolean,
     onToggleRestoreSection: () -> Unit,
     restoreEmailInput: String,
     onRestoreEmailChange: (String) -> Unit,
+    restoreOtpInput: String,
+    onRestoreOtpChange: (String) -> Unit,
     checkoutMessage: String?,
+    isCheckoutMessageError: Boolean,
     cardBg: Color,
     cardBorder: Color,
     primaryText: Color,
@@ -691,7 +716,8 @@ private fun PlanSelectionContent(
     isLightMode: Boolean,
     onPayPix: () -> Unit,
     onPayCard: () -> Unit,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    onResendOtp: () -> Unit
 ) {
     Text(
         text = "TESSERA PRO",
@@ -844,7 +870,11 @@ private fun PlanSelectionContent(
         Text(
             text = checkoutMessage,
             fontSize = 12.sp,
-            color = if (isLightMode) Color(0xFFB91C1C) else Color(0xFFFCA5A5),
+            color = when {
+                isCheckoutMessageError -> if (isLightMode) Color(0xFFB91C1C) else Color(0xFFFCA5A5)
+                isLightMode -> Color(0xFF047857)
+                else -> Color(0xFF6EE7B7)
+            },
             textAlign = TextAlign.Center
         )
     }
@@ -944,17 +974,47 @@ private fun PlanSelectionContent(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
-                    imeAction = ImeAction.Done
+                    imeAction = if (isRestoreOtpSent) ImeAction.Next else ImeAction.Done
                 ),
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = highlightColor,
                     unfocusedBorderColor = cardBorder,
                     focusedTextColor = primaryText,
-                    unfocusedTextColor = primaryText
+                    unfocusedTextColor = primaryText,
+                    focusedLabelColor = highlightColor,
+                    unfocusedLabelColor = secondaryText,
+                    cursorColor = highlightColor
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+            AnimatedVisibility(visible = isRestoreOtpSent || restoreOtpInput.isNotBlank()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = restoreOtpInput,
+                        onValueChange = onRestoreOtpChange,
+                        label = { Text("Código de 6 dígitos", fontSize = 12.sp) },
+                        placeholder = { Text("000000", fontSize = 13.sp, color = mutedText) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = highlightColor,
+                            unfocusedBorderColor = cardBorder,
+                            focusedTextColor = primaryText,
+                            unfocusedTextColor = primaryText,
+                            focusedLabelColor = highlightColor,
+                            unfocusedLabelColor = secondaryText,
+                            cursorColor = highlightColor
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onRestore,
@@ -974,10 +1034,27 @@ private fun PlanSelectionContent(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(
-                    text = if (isRestoringPurchase) "Consultando..." else "Restaurar Licença",
+                    text = when {
+                        isRestoringPurchase -> "Consultando..."
+                        isRestoreOtpSent || restoreOtpInput.isNotBlank() -> "Confirmar Código"
+                        else -> "Restaurar Licença"
+                    },
                     fontWeight = FontWeight.Medium,
                     color = primaryText
                 )
+            }
+            if (isRestoreOtpSent) {
+                TextButton(
+                    onClick = onResendOtp,
+                    enabled = !isRestoringPurchase,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = "Reenviar código para este e-mail",
+                        fontSize = 12.sp,
+                        color = secondaryText
+                    )
+                }
             }
         }
     }

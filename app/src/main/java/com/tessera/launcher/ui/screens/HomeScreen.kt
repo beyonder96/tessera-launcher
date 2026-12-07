@@ -2379,7 +2379,9 @@ fun HomeScreen(
             activeSession = uiState.activeCheckoutSession,
             isCreatingCheckout = uiState.isCreatingCheckout,
             isRestoringPurchase = uiState.isRestoringPurchase,
+            isRestoreOtpSent = uiState.isRestoreOtpSent,
             checkoutMessage = uiState.checkoutMessage,
+            isCheckoutMessageError = uiState.isCheckoutMessageError,
             isLightMode = uiState.isLightMode,
             isAmoledMode = uiState.isAmoledMode,
             accentColor = uiState.activeAccentColor,
@@ -2388,7 +2390,7 @@ fun HomeScreen(
             },
             onCheckPaymentNow = { viewModel.checkActivePaymentNow() },
             onBackToPlans = { viewModel.resetActiveCheckoutSession() },
-            onRestorePurchase = { email -> viewModel.restorePurchaseByEmail(email) },
+            onRestorePurchase = { email, otpCode -> viewModel.restorePurchaseByEmail(email, otpCode) },
             onClearLicense = { viewModel.clearLocalLicense() },
             onDismiss = { viewModel.closeCheckoutModal() }
         )

@@ -63,6 +63,7 @@ jobs:
           LICENSE_PRIVATE_KEY_PKCS8_PEM: ${{ secrets.LICENSE_PRIVATE_KEY_PKCS8_PEM }}
           MP_WEBHOOK_SECRET: ${{ secrets.MP_WEBHOOK_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          OTP_SENDER_EMAIL: ${{ secrets.OTP_SENDER_EMAIL }}
           PUBLIC_WORKER_ORIGIN: ${{ secrets.PUBLIC_WORKER_ORIGIN }}
           TESSERA_GOOGLE_WEB_CLIENT_ID: ${{ secrets.TESSERA_GOOGLE_WEB_CLIENT_ID }}
         run: |
@@ -87,6 +88,7 @@ jobs:
           sync_secret "LICENSE_PRIVATE_KEY_PKCS8_PEM" "${LICENSE_PRIVATE_KEY_PKCS8_PEM:-}" "true"
           sync_secret "MP_WEBHOOK_SECRET" "${MP_WEBHOOK_SECRET:-}" "true"
           sync_secret "RESEND_API_KEY" "${RESEND_API_KEY:-}" "false"
+          sync_secret "OTP_SENDER_EMAIL" "${OTP_SENDER_EMAIL:-}" "false"
           sync_secret "PUBLIC_WORKER_ORIGIN" "${PUBLIC_WORKER_ORIGIN:-}" "false"
           sync_secret "GOOGLE_WEB_CLIENT_ID" "${TESSERA_GOOGLE_WEB_CLIENT_ID:-}" "false"
 

@@ -3502,7 +3502,9 @@ class MainViewModel(
             it.copy(
                 isCheckoutModalOpen = true,
                 preferredCheckoutPlanId = initialPlanId ?: it.preferredCheckoutPlanId,
-                checkoutMessage = null
+                checkoutMessage = null,
+                isCheckoutMessageError = false,
+                isRestoreOtpSent = false
             )
         }
         viewModelScope.launch {
@@ -3522,7 +3524,9 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isCheckoutModalOpen = false,
-                checkoutMessage = null
+                checkoutMessage = null,
+                isCheckoutMessageError = false,
+                isRestoreOtpSent = false
             )
         }
     }
@@ -3534,13 +3538,14 @@ class MainViewModel(
             it.copy(
                 activeCheckoutSession = null,
                 checkoutMessage = null,
+                isCheckoutMessageError = false,
                 isCreatingCheckout = false
             )
         }
     }
 
     fun clearCheckoutMessage() {
-        _uiState.update { it.copy(checkoutMessage = null) }
+        _uiState.update { it.copy(checkoutMessage = null, isCheckoutMessageError = false) }
     }
 
     fun startCheckout(
@@ -3552,7 +3557,10 @@ class MainViewModel(
         val cleanEmail = email.trim().lowercase()
         if (!EMAIL_REGEX.matches(cleanEmail)) {
             _uiState.update {
-                it.copy(checkoutMessage = "Informe um e-mail válido para vincular sua licença.")
+                it.copy(
+                    checkoutMessage = "Informe um e-mail válido para vincular sua licença.",
+                    isCheckoutMessageError = true
+                )
             }
             return
         }
@@ -3561,7 +3569,9 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isCreatingCheckout = true,
-                checkoutMessage = null
+                checkoutMessage = null,
+                isCheckoutMessageError = false,
+                isRestoreOtpSent = false
             )
         }
 
@@ -3572,7 +3582,8 @@ class MainViewModel(
                         it.copy(
                             isCreatingCheckout = false,
                             activeCheckoutSession = session,
-                            checkoutMessage = null
+                            checkoutMessage = null,
+                            isCheckoutMessageError = false
                         )
                     }
                     startPaymentPolling(session.paymentId)
@@ -3584,7 +3595,8 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(
                             isCreatingCheckout = false,
-                            checkoutMessage = error.localizedMessage ?: "Não foi possível iniciar o pagamento."
+                            checkoutMessage = error.localizedMessage ?: "Não foi possível iniciar o pagamento.",
+                            isCheckoutMessageError = true
                         )
                     }
                 }
@@ -3598,24 +3610,63 @@ class MainViewModel(
         }
     }
 
-    fun restorePurchaseByEmail(email: String) {
-        val cleanEmail = email.trim().lowercase()
-        if (!EMAIL_REGEX.matches(cleanEmail)) {
+    fun restorePurchaseByEmail(email: String, otpCode: String = "") {
+        val raw = email.trim()
+        val parts = raw.split(OTP_SPLIT_REGEX, limit = 2)
+        val cleanEmailPart = parts.firstOrNull().orEmpty().lowercase()
+        val explicitOtp = otpCode.trim()
+        val inlineOtp = parts.getOrNull(1)?.trim()
+
+        if (!EMAIL_REGEX.matches(cleanEmailPart)) {
             _uiState.update {
-                it.copy(checkoutMessage = "Informe o e-mail usado na compra para restaurar.")
+                it.copy(
+                    checkoutMessage = "Informe o e-mail usado na compra para restaurar.",
+                    isCheckoutMessageError = true
+                )
             }
             return
         }
 
+        val resolvedOtp = when {
+            explicitOtp.isNotBlank() -> {
+                if (!OTP_CODE_REGEX.matches(explicitOtp)) {
+                    _uiState.update {
+                        it.copy(
+                            checkoutMessage = "Informe o código numérico de 6 dígitos enviado ao seu e-mail.",
+                            isCheckoutMessageError = true
+                        )
+                    }
+                    return
+                }
+                explicitOtp
+            }
+            inlineOtp != null -> {
+                if (!OTP_CODE_REGEX.matches(inlineOtp)) {
+                    _uiState.update {
+                        it.copy(
+                            checkoutMessage = "Código inválido. Informe os 6 dígitos recebidos por e-mail.",
+                            isCheckoutMessageError = true
+                        )
+                    }
+                    return
+                }
+                inlineOtp
+            }
+            else -> null
+        }
+
+        val queryInput = if (resolvedOtp != null) "$cleanEmailPart $resolvedOtp" else cleanEmailPart
+
         _uiState.update {
             it.copy(
                 isRestoringPurchase = true,
-                checkoutMessage = null
+                checkoutMessage = null,
+                isCheckoutMessageError = false
             )
         }
 
         viewModelScope.launch {
-            paymentClient.restorePurchasesByEmail(cleanEmail)
+            paymentClient.restorePurchasesByEmail(queryInput)
                 .onSuccess { result ->
                     val license = result.licenseInfo
                     if (license != null && license.isCurrentlyValid()) {
@@ -3625,16 +3676,29 @@ class MainViewModel(
                         _uiState.update {
                             it.copy(
                                 isRestoringPurchase = false,
+                                isRestoreOtpSent = false,
                                 licenseInfo = license,
                                 activeCheckoutSession = null,
-                                checkoutMessage = "Licença restaurada com sucesso!"
+                                checkoutMessage = "Licença restaurada com sucesso!",
+                                isCheckoutMessageError = false
+                            )
+                        }
+                    } else if (result.status == "otp_sent") {
+                        _uiState.update {
+                            it.copy(
+                                isRestoringPurchase = false,
+                                isRestoreOtpSent = true,
+                                checkoutMessage = result.message ?: "Código de 6 dígitos enviado para o e-mail informado.",
+                                isCheckoutMessageError = false
                             )
                         }
                     } else {
                         _uiState.update {
                             it.copy(
                                 isRestoringPurchase = false,
-                                checkoutMessage = result.message ?: "Nenhuma licença ativa encontrada para este e-mail."
+                                isRestoreOtpSent = false,
+                                checkoutMessage = result.message ?: "Nenhuma licença ativa encontrada para este e-mail.",
+                                isCheckoutMessageError = true
                             )
                         }
                     }
@@ -3643,7 +3707,8 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(
                             isRestoringPurchase = false,
-                            checkoutMessage = error.localizedMessage ?: "Erro ao consultar licença."
+                            checkoutMessage = error.localizedMessage ?: "Erro ao consultar licença.",
+                            isCheckoutMessageError = true
                         )
                     }
                 }
@@ -3785,7 +3850,9 @@ class MainViewModel(
             it.copy(
                 licenseInfo = com.tessera.launcher.data.model.LicenseInfo(),
                 activeCheckoutSession = null,
-                checkoutMessage = "Licença online desvinculada deste dispositivo."
+                isRestoreOtpSent = false,
+                checkoutMessage = "Licença online desvinculada deste dispositivo.",
+                isCheckoutMessageError = false
             )
         }
     }
@@ -3810,7 +3877,8 @@ class MainViewModel(
                     "failure" -> "O pagamento não foi concluído. Você pode tentar novamente."
                     "pending" -> "Pagamento em processamento. Verificando confirmação..."
                     else -> null
-                }
+                },
+                isCheckoutMessageError = callbackStatus == "failure"
             )
         }
 
@@ -3840,7 +3908,10 @@ class MainViewModel(
         val result = paymentClient.checkPaymentStatus(paymentId).getOrElse { error ->
             if (showPendingFeedback) {
                 _uiState.update {
-                    it.copy(checkoutMessage = error.localizedMessage ?: "Erro ao verificar pagamento.")
+                    it.copy(
+                        checkoutMessage = error.localizedMessage ?: "Erro ao verificar pagamento.",
+                        isCheckoutMessageError = true
+                    )
                 }
             }
             return false
@@ -3860,7 +3931,9 @@ class MainViewModel(
                 it.copy(
                     licenseInfo = license,
                     activeCheckoutSession = it.activeCheckoutSession?.copy(status = "approved"),
-                    checkoutMessage = "Pagamento confirmado! Tessera Pro ativado."
+                    isRestoreOtpSent = false,
+                    checkoutMessage = "Pagamento confirmado! Tessera Pro ativado.",
+                    isCheckoutMessageError = false
                 )
             }
             return true
@@ -3868,7 +3941,10 @@ class MainViewModel(
 
         if (showPendingFeedback) {
             _uiState.update {
-                it.copy(checkoutMessage = "Pagamento ainda aguardando confirmação do banco.")
+                it.copy(
+                    checkoutMessage = "Pagamento ainda aguardando confirmação do banco.",
+                    isCheckoutMessageError = false
+                )
             }
         }
         return false

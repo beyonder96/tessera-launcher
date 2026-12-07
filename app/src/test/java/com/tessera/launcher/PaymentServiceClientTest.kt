@@ -190,4 +190,31 @@ class PaymentServiceClientTest {
         assertFalse(PaymentServiceClient.isBackendConfigured("http://tessera-pay.meudominio.workers.dev"))
         assertTrue(PaymentServiceClient.isBackendConfigured("https://tessera-pay.kenned.workers.dev"))
     }
+
+    @Test
+    fun parseRequestRestoreOtpResponse_handlesOtpSentAndNotFound() {
+        val sentResult = PaymentServiceClient.parseRequestRestoreOtpResponse(
+            """{"sent":true,"status":"otp_sent","message":"Código de 6 dígitos enviado para o e-mail informado."}""",
+            "User@Example.com"
+        )
+        assertEquals("otp_sent", sentResult.status)
+        assertNull(sentResult.licenseInfo)
+        assertTrue(sentResult.message!!.contains("user@example.com 123456"))
+
+        val notFoundResult = PaymentServiceClient.parseRequestRestoreOtpResponse(
+            """{"sent":false,"status":"not_found","message":"Nenhuma licença ativa encontrada para este e-mail."}""",
+            "User@Example.com"
+        )
+        assertEquals("not_found", notFoundResult.status)
+        assertNull(notFoundResult.licenseInfo)
+        assertEquals("Nenhuma licença ativa encontrada para este e-mail.", notFoundResult.message)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun parseRequestRestoreOtpResponse_throwsWhenServerReturnsError() {
+        PaymentServiceClient.parseRequestRestoreOtpResponse(
+            """{"error":"Falha ao enviar o e-mail de verificação."}""",
+            "user@example.com"
+        )
+    }
 }

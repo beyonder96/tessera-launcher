@@ -167,6 +167,32 @@ class PaymentServiceClient(
             )
         }
 
+        internal fun parseRequestRestoreOtpResponse(jsonStr: String, email: String): PaymentStatusResult {
+            val root = SimpleJson.parse(jsonStr) as? Map<*, *>
+                ?: throw IllegalArgumentException("Resposta JSON inválida do servidor.")
+            val errorMsg = root.str("error")
+            if (!errorMsg.isNullOrBlank()) {
+                throw IllegalStateException(errorMsg)
+            }
+            val sent = root["sent"] as? Boolean ?: true
+            val status = root.str("status")
+            val message = root.str("message")
+            return if (!sent || status == "not_found") {
+                PaymentStatusResult(
+                    status = "not_found",
+                    licenseInfo = null,
+                    message = message ?: "Nenhuma licença ativa encontrada para este e-mail."
+                )
+            } else {
+                val baseMsg = message ?: "Código de 6 dígitos enviado para seu e-mail."
+                PaymentStatusResult(
+                    status = "otp_sent",
+                    licenseInfo = null,
+                    message = "$baseMsg Digite o código recebido (ou ${email.trim().lowercase()} 123456)."
+                )
+            }
+        }
+
         private fun escapeJson(value: String): String = buildString(value.length) {
             for (ch in value) {
                 when (ch) {
@@ -237,7 +263,7 @@ class PaymentServiceClient(
         }
     }
 
-    suspend fun requestRestoreOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+    private suspend fun requestRestoreOtpInternal(email: String): Result<PaymentStatusResult> = withContext(Dispatchers.IO) {
         if (!isBackendConfigured(cleanBaseUrl)) {
             return@withContext Result.failure(
                 IllegalStateException("Backend de pagamentos ainda não configurado.")
@@ -246,12 +272,12 @@ class PaymentServiceClient(
         runSuspendSafe {
             val payload = "{\"email\":\"${escapeJson(email.trim().lowercase())}\"}"
             val responseBody = executePost("$cleanBaseUrl/api/restore/request-code", payload)
-            val root = SimpleJson.parse(responseBody) as? Map<*, *>
-            val errorMsg = root?.str("error")
-            if (!errorMsg.isNullOrBlank()) throw IllegalStateException(errorMsg)
-            root?.str("message") ?: "Código de verificação enviado para seu e-mail."
+            parseRequestRestoreOtpResponse(responseBody, email)
         }
     }
+
+    suspend fun requestRestoreOtp(email: String): Result<String> =
+        requestRestoreOtpInternal(email).map { it.message.orEmpty() }
 
     suspend fun verifyRestoreOtp(email: String, code: String): Result<PaymentStatusResult> = withContext(Dispatchers.IO) {
         if (!isBackendConfigured(cleanBaseUrl)) {
@@ -276,13 +302,7 @@ class PaymentServiceClient(
         if (parts.size == 2 && parts[1].matches(Regex("^\\d{6}$"))) {
             return@withContext verifyRestoreOtp(parts[0], parts[1])
         }
-        requestRestoreOtp(parts[0]).map { msg ->
-            PaymentStatusResult(
-                status = "otp_sent",
-                licenseInfo = null,
-                message = "$msg Digite seu e-mail seguido do código (ex: ${parts[0].lowercase()} 123456)."
-            )
-        }
+        requestRestoreOtpInternal(parts[0])
     }
 
     suspend fun authenticateWithGoogle(idToken: String): Result<GoogleAuthResult> = withContext(Dispatchers.IO) {

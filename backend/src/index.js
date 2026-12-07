@@ -6,8 +6,9 @@
  *   - LICENSE_PRIVATE_KEY_PKCS8_PEM: Chave privada ECDSA P-256 (PKCS#8 PEM) para assinar licenseToken
  *   - MP_WEBHOOK_SECRET            : Assinatura secreta de Webhooks do Mercado Pago (obrigatória — fail-closed)
  *
- * Secret opcional para disparo transacional do código OTP de restauração:
+ * Secrets opcionais para disparo transacional do código OTP de restauração e OAuth:
  *   - RESEND_API_KEY               : Chave da API Resend para envio do código de 6 dígitos por e-mail
+ *   - OTP_SENDER_EMAIL             : Remetente verificado no Resend (ex: Tessera Launcher <noreply@seudominio.com>)
  *   - PUBLIC_WORKER_ORIGIN         : Origem HTTPS canônica do Worker (ex: https://tessera-pay.tessera-kenned.workers.dev)
  */
 
@@ -565,6 +566,67 @@ async function handleStatusByPaymentId(url, env) {
   });
 }
 
+async function searchApprovedMpPaymentsByEmail(email, mpAccessToken) {
+  const url = `https://api.mercadopago.com/v1/payments/search?payer.email=${encodeURIComponent(email)}&status=approved&sort=date_created&criteria=desc&limit=5`;
+  const res = await fetch(url, {
+    headers: {
+      "Authorization": `Bearer ${mpAccessToken}`,
+      "Accept": "application/json"
+    }
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data.results) ? data.results : [];
+}
+
+async function reconcilePendingLicensesForEmail(email, env, now) {
+  if (!env.MP_ACCESS_TOKEN || !env.LICENSE_PRIVATE_KEY_PKCS8_PEM) {
+    return null;
+  }
+
+  const pendingRows = await env.DB.prepare(
+    `SELECT payment_id, external_reference FROM licenses
+     WHERE LOWER(email) = LOWER(?) AND status != 'approved'
+     ORDER BY updated_at DESC
+     LIMIT 5`
+  ).bind(email).all();
+
+  for (const pending of pendingRows?.results || []) {
+    const pid = String(pending.payment_id || "").trim();
+    const extRef = String(pending.external_reference || pid).trim();
+    const mpPayment = /^\d+$/.test(pid)
+      ? await fetchMpPayment(pid, env.MP_ACCESS_TOKEN)
+      : await searchMpPaymentByExternalRef(extRef, env.MP_ACCESS_TOKEN);
+
+    if (mpPayment && mpPayment.status === "approved") {
+      const activated = await activateLicenseFromMpPayment(mpPayment, env);
+      if (activated && (!activated.expires_at || activated.expires_at > now)) {
+        return activated;
+      }
+    }
+  }
+
+  const mpResults = await searchApprovedMpPaymentsByEmail(email, env.MP_ACCESS_TOKEN);
+  for (const mpPayment of mpResults) {
+    if (!mpPayment || mpPayment.status !== "approved") continue;
+    const isTesseraPayment =
+      String(mpPayment.external_reference || "").startsWith("tess_") ||
+      Boolean(mpPayment.metadata?.plan_id);
+    if (!isTesseraPayment) continue;
+
+    const metaEmail = mpPayment.metadata?.email ? normalizeEmail(mpPayment.metadata.email) : "";
+    const payerEmail = mpPayment.payer?.email ? normalizeEmail(mpPayment.payer.email) : "";
+    if (metaEmail !== email && payerEmail !== email) continue;
+
+    const activated = await activateLicenseFromMpPayment(mpPayment, env);
+    if (activated && (!activated.expires_at || activated.expires_at > now)) {
+      return activated;
+    }
+  }
+
+  return null;
+}
+
 async function handleRequestRestoreOtp(request, env) {
   let body;
   try {
@@ -587,7 +649,7 @@ async function handleRequestRestoreOtp(request, env) {
     return jsonResponse({ error: "Aguarde 60 segundos antes de solicitar um novo código." }, 429);
   }
 
-  const licenseRow = await env.DB.prepare(
+  let licenseRow = await env.DB.prepare(
     `SELECT payment_id FROM licenses
      WHERE LOWER(email) = LOWER(?)
        AND status = 'approved'
@@ -595,12 +657,23 @@ async function handleRequestRestoreOtp(request, env) {
      LIMIT 1`
   ).bind(email, now).first();
 
-  // Resposta uniforme para impedir enumeração de e-mails de clientes
+  if (!licenseRow) {
+    licenseRow = await reconcilePendingLicensesForEmail(email, env, now);
+  }
+
   if (!licenseRow) {
     return jsonResponse({
-      sent: true,
-      message: "Se houver uma licença ativa vinculada a este e-mail, enviamos o código de 6 dígitos."
+      sent: false,
+      status: "not_found",
+      message: "Nenhuma licença ativa encontrada para este e-mail."
     });
+  }
+
+  const resendApiKey = String(env.RESEND_API_KEY || "").trim();
+  if (!resendApiKey) {
+    return jsonResponse({
+      error: "Serviço de envio de e-mail não configurado no servidor (RESEND_API_KEY ausente)."
+    }, 500);
   }
 
   const randomArray = new Uint32Array(1);
@@ -618,24 +691,39 @@ async function handleRequestRestoreOtp(request, env) {
        requested_at = excluded.requested_at`
   ).bind(email, codeHash, now + OTP_TTL_MS, now).run();
 
-  if (env.RESEND_API_KEY) {
-    await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${env.RESEND_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        from: env.OTP_SENDER_EMAIL || "Tessera Launcher <noreply@tesseradev.com>",
-        to: [email],
-        subject: "Seu código de restauração — Tessera Pro",
-        text: `Seu código de verificação para restaurar o Tessera Pro é: ${otpCode}\nVálido por 10 minutos.`
-      })
-    });
+  const senderEmail = String(env.OTP_SENDER_EMAIL || "").trim() || "Tessera Launcher <onboarding@resend.dev>";
+  const resendRes = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${resendApiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      from: senderEmail,
+      to: [email],
+      subject: "Seu código de restauração — Tessera Pro",
+      text: `Seu código de verificação para restaurar o Tessera Pro é: ${otpCode}\nVálido por 10 minutos.`
+    })
+  });
+
+  if (!resendRes.ok) {
+    await env.DB.prepare("DELETE FROM restore_otp_codes WHERE email = ?").bind(email).run();
+    let resendDetail = `HTTP ${resendRes.status}`;
+    try {
+      const resendErr = await resendRes.json();
+      if (resendErr?.message) resendDetail = resendErr.message;
+      else if (resendErr?.error) resendDetail = String(resendErr.error);
+    } catch {
+      // ignora erro de parse
+    }
+    return jsonResponse({
+      error: `Falha ao enviar o e-mail de verificação (${resendDetail}).`
+    }, 502);
   }
 
   return jsonResponse({
     sent: true,
+    status: "otp_sent",
     message: "Código de 6 dígitos enviado para o e-mail informado."
   });
 }
@@ -876,7 +964,7 @@ async function handleGoogleAuth(request, env) {
     now
   ).run();
 
-  const row = await env.DB.prepare(
+  let row = await env.DB.prepare(
     `SELECT * FROM licenses
      WHERE LOWER(email) = LOWER(?)
        AND status = 'approved'
@@ -884,6 +972,10 @@ async function handleGoogleAuth(request, env) {
      ORDER BY activated_at DESC
      LIMIT 1`
   ).bind(googleUser.email, now).first();
+
+  if (!row) {
+    row = await reconcilePendingLicensesForEmail(googleUser.email, env, now);
+  }
 
   if (!row) {
     return jsonResponse({
