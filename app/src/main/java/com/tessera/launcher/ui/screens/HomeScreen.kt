@@ -2382,6 +2382,8 @@ fun HomeScreen(
             isRestoreOtpSent = uiState.isRestoreOtpSent,
             checkoutMessage = uiState.checkoutMessage,
             isCheckoutMessageError = uiState.isCheckoutMessageError,
+            restoreMessage = uiState.restoreMessage,
+            isRestoreMessageError = uiState.isRestoreMessageError,
             isLightMode = uiState.isLightMode,
             isAmoledMode = uiState.isAmoledMode,
             accentColor = uiState.activeAccentColor,

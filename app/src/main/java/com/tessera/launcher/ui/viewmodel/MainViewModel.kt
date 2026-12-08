@@ -3504,6 +3504,8 @@ class MainViewModel(
                 preferredCheckoutPlanId = initialPlanId ?: it.preferredCheckoutPlanId,
                 checkoutMessage = null,
                 isCheckoutMessageError = false,
+                restoreMessage = null,
+                isRestoreMessageError = false,
                 isRestoreOtpSent = false
             )
         }
@@ -3526,6 +3528,8 @@ class MainViewModel(
                 isCheckoutModalOpen = false,
                 checkoutMessage = null,
                 isCheckoutMessageError = false,
+                restoreMessage = null,
+                isRestoreMessageError = false,
                 isRestoreOtpSent = false
             )
         }
@@ -3545,7 +3549,14 @@ class MainViewModel(
     }
 
     fun clearCheckoutMessage() {
-        _uiState.update { it.copy(checkoutMessage = null, isCheckoutMessageError = false) }
+        _uiState.update {
+            it.copy(
+                checkoutMessage = null,
+                isCheckoutMessageError = false,
+                restoreMessage = null,
+                isRestoreMessageError = false
+            )
+        }
     }
 
     fun startCheckout(
@@ -3571,6 +3582,8 @@ class MainViewModel(
                 isCreatingCheckout = true,
                 checkoutMessage = null,
                 isCheckoutMessageError = false,
+                restoreMessage = null,
+                isRestoreMessageError = false,
                 isRestoreOtpSent = false
             )
         }
@@ -3620,8 +3633,8 @@ class MainViewModel(
         if (!EMAIL_REGEX.matches(cleanEmailPart)) {
             _uiState.update {
                 it.copy(
-                    checkoutMessage = "Informe o e-mail usado na compra para restaurar.",
-                    isCheckoutMessageError = true
+                    restoreMessage = "Informe o e-mail usado na compra para restaurar.",
+                    isRestoreMessageError = true
                 )
             }
             return
@@ -3632,8 +3645,8 @@ class MainViewModel(
                 if (!OTP_CODE_REGEX.matches(explicitOtp)) {
                     _uiState.update {
                         it.copy(
-                            checkoutMessage = "Informe o código numérico de 6 dígitos enviado ao seu e-mail.",
-                            isCheckoutMessageError = true
+                            restoreMessage = "Informe o código numérico de 6 dígitos enviado ao seu e-mail.",
+                            isRestoreMessageError = true
                         )
                     }
                     return
@@ -3644,8 +3657,8 @@ class MainViewModel(
                 if (!OTP_CODE_REGEX.matches(inlineOtp)) {
                     _uiState.update {
                         it.copy(
-                            checkoutMessage = "Código inválido. Informe os 6 dígitos recebidos por e-mail.",
-                            isCheckoutMessageError = true
+                            restoreMessage = "Código inválido. Informe os 6 dígitos recebidos por e-mail.",
+                            isRestoreMessageError = true
                         )
                     }
                     return
@@ -3660,8 +3673,8 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isRestoringPurchase = true,
-                checkoutMessage = null,
-                isCheckoutMessageError = false
+                restoreMessage = null,
+                isRestoreMessageError = false
             )
         }
 
@@ -3680,7 +3693,9 @@ class MainViewModel(
                                 licenseInfo = license,
                                 activeCheckoutSession = null,
                                 checkoutMessage = "Licença restaurada com sucesso!",
-                                isCheckoutMessageError = false
+                                isCheckoutMessageError = false,
+                                restoreMessage = null,
+                                isRestoreMessageError = false
                             )
                         }
                     } else if (result.status == "otp_sent") {
@@ -3688,8 +3703,8 @@ class MainViewModel(
                             it.copy(
                                 isRestoringPurchase = false,
                                 isRestoreOtpSent = true,
-                                checkoutMessage = result.message ?: "Código de 6 dígitos enviado para o e-mail informado.",
-                                isCheckoutMessageError = false
+                                restoreMessage = result.message ?: "Código de 6 dígitos enviado para o e-mail informado.",
+                                isRestoreMessageError = false
                             )
                         }
                     } else {
@@ -3697,8 +3712,8 @@ class MainViewModel(
                             it.copy(
                                 isRestoringPurchase = false,
                                 isRestoreOtpSent = false,
-                                checkoutMessage = result.message ?: "Nenhuma licença ativa encontrada para este e-mail.",
-                                isCheckoutMessageError = true
+                                restoreMessage = result.message ?: "Nenhuma licença ativa encontrada para este e-mail.",
+                                isRestoreMessageError = true
                             )
                         }
                     }
@@ -3707,8 +3722,8 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(
                             isRestoringPurchase = false,
-                            checkoutMessage = error.localizedMessage ?: "Erro ao consultar licença.",
-                            isCheckoutMessageError = true
+                            restoreMessage = error.localizedMessage ?: "Erro ao consultar licença.",
+                            isRestoreMessageError = true
                         )
                     }
                 }
@@ -3716,58 +3731,9 @@ class MainViewModel(
     }
 
     fun autoValidateSavedSubscriptionIfNeeded() {
-        val currentStatus = _uiState.value.licenseStatus
-        if (currentStatus.isMasterAccess ||
-            currentStatus.tier == com.tessera.launcher.data.license.LicenseTier.PRO_LIFETIME ||
-            currentStatus.tier == com.tessera.launcher.data.license.LicenseTier.PRO_ANNUAL ||
-            currentStatus.tier == com.tessera.launcher.data.license.LicenseTier.PRO_SEMESTRAL ||
-            currentStatus.tier == com.tessera.launcher.data.license.LicenseTier.PRO_MONTHLY ||
-            currentStatus.tier == com.tessera.launcher.data.license.LicenseTier.PRO_GIFT
-        ) {
-            return
-        }
-
-        val savedEmail = preferences.getLicenseInfo().licensedEmail?.trim()?.lowercase().orEmpty()
-        if (savedEmail.isBlank() || !EMAIL_REGEX.matches(savedEmail)) return
-
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isAutoValidatingSubscription = true,
-                    autoValidationFeedback = "Verificando assinatura vinculada a $savedEmail..."
-                )
-            }
-            paymentClient.restorePurchasesByEmail(savedEmail)
-                .onSuccess { result ->
-                    val license = result.licenseInfo
-                    if (license != null && license.isCurrentlyValid()) {
-                        preferences.saveLicenseInfo(license)
-                        refreshLicenseStatus()
-                        _uiState.update {
-                            it.copy(
-                                isAutoValidatingSubscription = false,
-                                licenseInfo = license,
-                                autoValidationFeedback = "Assinatura ${license.planDisplayName()} validada automaticamente!"
-                            )
-                        }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isAutoValidatingSubscription = false,
-                                autoValidationFeedback = null
-                            )
-                        }
-                    }
-                }
-                .onFailure {
-                    _uiState.update {
-                        it.copy(
-                            isAutoValidatingSubscription = false,
-                            autoValidationFeedback = null
-                        )
-                    }
-                }
-        }
+        // A restauração por e-mail exige verificação OTP de 6 dígitos iniciada pelo usuário;
+        // evitar disparo silencioso na inicialização para não enviar e-mails nem consumir cooldown de 60s.
+        refreshLicenseStatus()
     }
 
     fun saveOnboardingUserEmail(email: String) {

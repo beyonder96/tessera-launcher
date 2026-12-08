@@ -118,6 +118,8 @@ fun TesseraCheckoutModal(
     isRestoreOtpSent: Boolean = false,
     checkoutMessage: String?,
     isCheckoutMessageError: Boolean = true,
+    restoreMessage: String? = null,
+    isRestoreMessageError: Boolean = true,
     isLightMode: Boolean,
     isAmoledMode: Boolean,
     accentColor: Color,
@@ -285,6 +287,8 @@ fun TesseraCheckoutModal(
                         },
                         checkoutMessage = checkoutMessage,
                         isCheckoutMessageError = isCheckoutMessageError,
+                        restoreMessage = restoreMessage,
+                        isRestoreMessageError = isRestoreMessageError,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         primaryText = primaryText,
@@ -706,6 +710,8 @@ private fun PlanSelectionContent(
     onRestoreOtpChange: (String) -> Unit,
     checkoutMessage: String?,
     isCheckoutMessageError: Boolean,
+    restoreMessage: String?,
+    isRestoreMessageError: Boolean,
     cardBg: Color,
     cardBorder: Color,
     primaryText: Color,
@@ -1014,6 +1020,20 @@ private fun PlanSelectionContent(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+            }
+            if (!restoreMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = restoreMessage,
+                    fontSize = 12.sp,
+                    color = when {
+                        isRestoreMessageError -> if (isLightMode) Color(0xFFB91C1C) else Color(0xFFFCA5A5)
+                        isLightMode -> Color(0xFF047857)
+                        else -> Color(0xFF6EE7B7)
+                    },
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(

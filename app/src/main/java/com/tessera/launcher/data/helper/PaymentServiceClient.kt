@@ -9,10 +9,14 @@ import com.tessera.launcher.data.model.PaymentStatusResult
 import com.tessera.launcher.data.model.PlanOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /**
  * Cliente HTTP leve (sem dependências externas) para conectar o Tessera Launcher
@@ -193,6 +197,28 @@ class PaymentServiceClient(
             }
         }
 
+        internal fun mapNetworkThrowable(t: Throwable): Throwable {
+            return when (t) {
+                is UnknownHostException -> IllegalStateException(
+                    "Sem conexão ou falha de DNS ao acessar o servidor. Verifique sua internet/4G ou tente no Wi-Fi (DNS 1.1.1.1).",
+                    t
+                )
+                is SocketTimeoutException -> IllegalStateException(
+                    "Tempo esgotado ao conectar ao servidor. Verifique sua internet e tente novamente.",
+                    t
+                )
+                is SSLException -> IllegalStateException(
+                    "Falha na conexão segura (HTTPS) com o servidor. Verifique a data/hora do aparelho e sua rede.",
+                    t
+                )
+                is IOException -> IllegalStateException(
+                    "Erro de conexão com o servidor. Verifique sua internet e tente novamente.",
+                    t
+                )
+                else -> t
+            }
+        }
+
         private fun escapeJson(value: String): String = buildString(value.length) {
             for (ch in value) {
                 when (ch) {
@@ -215,7 +241,7 @@ class PaymentServiceClient(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (t: Throwable) {
-            Result.failure(t)
+            Result.failure(mapNetworkThrowable(t))
         }
     }
 

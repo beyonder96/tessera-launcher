@@ -2253,7 +2253,11 @@ private fun Act5SubscriptionAndLaunch(
                                     msg.contains("inválid", ignoreCase = true) ||
                                         msg.contains("válido", ignoreCase = true) ||
                                         msg.contains("Sem conexão", ignoreCase = true) ||
-                                        msg.contains("Erro", ignoreCase = true)
+                                        msg.contains("Erro", ignoreCase = true) ||
+                                        msg.contains("Falha", ignoreCase = true) ||
+                                        msg.contains("Nenhuma licença", ignoreCase = true) ||
+                                        msg.contains("Tempo esgotado", ignoreCase = true) ||
+                                        msg.contains("Aguarde", ignoreCase = true)
                                 } == true
 
                                 SpringyEmailInput(

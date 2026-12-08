@@ -377,6 +377,8 @@ data class LauncherUiState(
     val isRestoreOtpSent: Boolean = false,
     val checkoutMessage: String? = null,
     val isCheckoutMessageError: Boolean = false,
+    val restoreMessage: String? = null,
+    val isRestoreMessageError: Boolean = false,
     val isOnboardingCompleted: Boolean = true,
     val isReplayingOnboarding: Boolean = false,
     val isReinstallDetected: Boolean = false,

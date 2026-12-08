@@ -217,4 +217,19 @@ class PaymentServiceClientTest {
             "user@example.com"
         )
     }
+
+    @Test
+    fun mapNetworkThrowable_translatesDnsAndTimeoutErrors() {
+        val dnsMapped = PaymentServiceClient.mapNetworkThrowable(
+            java.net.UnknownHostException("tessera-pay.tessera-kenned.workers.dev")
+        )
+        assertTrue(dnsMapped is IllegalStateException)
+        assertTrue(dnsMapped.message!!.contains("DNS"))
+
+        val timeoutMapped = PaymentServiceClient.mapNetworkThrowable(
+            java.net.SocketTimeoutException("timeout")
+        )
+        assertTrue(timeoutMapped is IllegalStateException)
+        assertTrue(timeoutMapped.message!!.contains("Tempo esgotado"))
+    }
 }
