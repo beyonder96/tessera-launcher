@@ -61,7 +61,13 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.10](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.10)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.11](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.11)
+
+### 🆕 Novidades na v4.3.11
+- 🌐 **Mensagens de Rede & Fluxo de Restauração:**
+  - Erros de DNS/rede (`UnknownHostException`, timeout, SSL) agora são exibidos de forma clara em português no modal de licença e no onboarding.
+  - Feedback da restauração exibido diretamente junto ao botão **Restaurar Licença / Confirmar Código**.
+  - Removido disparo automático de e-mail OTP na inicialização do app (evitando consumo de cooldown de 60s antes da solicitação do usuário).
 
 ### 🆕 Novidades na v4.3.10
 - 🔐 **Restauração de Licença por E-mail & Código OTP:**
