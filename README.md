@@ -61,7 +61,13 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.9](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.9)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.3.10](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.10)
+
+### 🆕 Novidades na v4.3.10
+- 🔐 **Restauração de Licença por E-mail & Código OTP:**
+  - Novo campo dedicado no modal do Tessera Pro para informar o código de 6 dígitos recebido por e-mail (além de botão de reenvio e suporte ao formato `email codigo`).
+  - Correção na validação do `restorePurchaseByEmail` e diferenciação visual entre mensagens informativas e erros de restauração.
+  - Reconciliação automática de pagamentos pendentes no Mercado Pago e suporte ao envio transacional via Brevo/Resend no backend.
 
 ### 🆕 Novidades na v4.3.9
 - ☁️ **Backup Automático no Google Drive:**
