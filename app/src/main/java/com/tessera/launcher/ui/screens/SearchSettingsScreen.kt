@@ -26,13 +26,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
@@ -88,6 +92,7 @@ fun SearchSettingsScreen(
     onBack: () -> Unit,
     onNavigateToWidgetsCenter: () -> Unit = {},
     onRequestContactsPermission: () -> Unit = {},
+    onRequestRecordAudioPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -571,6 +576,91 @@ fun SearchSettingsScreen(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Bloco 4: ASSISTENTE DE VOZ TESSERA (EXCLUSIVO MASTER)
+                Text(
+                    text = "ASSISTENTE DE VOZ TESSERA (MASTER)",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    ),
+                    color = tertiaryTextColor,
+                    modifier = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 8.dp)
+                )
+
+                Surface(
+                    shape = SearchCardShape,
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Mic,
+                            title = "Assistente de Voz Tessera",
+                            subtitle = "Botão no dock e gestos para comandos rápidos e respostas por voz",
+                            checked = uiState.isVoiceAssistantEnabled,
+                            onCheckedChange = { viewModel.setVoiceAssistantEnabled(it) },
+                            isLight = isLight,
+                            iconBg = iconBg,
+                            primaryColor = primaryTextColor,
+                            secondaryColor = secondaryTextColor
+                        )
+
+                        if (uiState.isVoiceAssistantEnabled) {
+                            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+                            SearchToggleRow(
+                                icon = Icons.Outlined.GraphicEq,
+                                title = "Ouvir \"Tessera\" na Tela Inicial",
+                                subtitle = if (uiState.hasRecordAudioPermission) {
+                                    "Ativa ao falar \"Tessera\" só enquanto a Home está aberta (desliga ao abrir outros apps)"
+                                } else {
+                                    "Requer permissão de microfone • funciona apenas na Home para economizar bateria"
+                                },
+                                checked = uiState.isVoiceWakeWordEnabled,
+                                onCheckedChange = { enable ->
+                                    viewModel.setVoiceWakeWordEnabled(enable) {
+                                        onRequestRecordAudioPermission()
+                                    }
+                                },
+                                isLight = isLight,
+                                iconBg = iconBg,
+                                primaryColor = primaryTextColor,
+                                secondaryColor = secondaryTextColor
+                            )
+
+                            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+                            SearchToggleRow(
+                                icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                                title = "Responder em Voz Alta (TTS)",
+                                subtitle = "Fala respostas de IA e consultas em PT-BR (respeita modo silencioso)",
+                                checked = uiState.isVoiceTtsEnabled,
+                                onCheckedChange = { viewModel.setVoiceTtsEnabled(it) },
+                                isLight = isLight,
+                                iconBg = iconBg,
+                                primaryColor = primaryTextColor,
+                                secondaryColor = secondaryTextColor
+                            )
+
+                            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+                            SearchToggleRow(
+                                icon = Icons.Outlined.CloudOff,
+                                title = "Modo 100% Offline",
+                                subtitle = "Executa apenas comandos locais sem enviar perguntas para Groq/Gemini",
+                                checked = uiState.isVoiceOfflineOnly,
+                                onCheckedChange = { viewModel.setVoiceOfflineOnly(it) },
+                                isLight = isLight,
+                                iconBg = iconBg,
+                                primaryColor = primaryTextColor,
+                                secondaryColor = secondaryTextColor
+                            )
                         }
                     }
                 }

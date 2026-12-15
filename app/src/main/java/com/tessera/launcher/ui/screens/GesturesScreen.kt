@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -114,6 +115,7 @@ fun getActionDisplayName(actionKey: String, apps: List<AppInfo>, isMasterAccess:
         actionKey == "open_widgets" -> "Central de Widgets"
         actionKey == "open_feed" -> "Feed de Notícias (RSS)"
         actionKey == "ai_search" -> if (isMasterAccess) "Pesquisa com IA (Groq / Gemini)" else "Central de Widgets"
+        actionKey == "tessera_voice" -> if (isMasterAccess) "Assistente de Voz Tessera" else "Central de Widgets"
         actionKey.startsWith("app:") -> {
             val pkg = actionKey.removePrefix("app:")
             apps.firstOrNull { it.packageName == pkg }?.label ?: "Abrir aplicativo"
@@ -857,6 +859,16 @@ fun GesturesScreen(
                         )
                         if (uiState.isMasterAccess) {
                             ActionOptionItem(
+                                icon = Icons.Outlined.Mic,
+                                title = "Assistente de Voz Tessera",
+                                badge = "MASTER",
+                                isBadgeReady = true,
+                                isSelected = currentAction == "tessera_voice",
+                                onClick = { onSelectAction("tessera_voice") },
+                                isLight = isLight,
+                                primaryColor = primaryTextColor
+                            )
+                            ActionOptionItem(
                                 icon = Icons.Outlined.AutoAwesome,
                                 title = "Pesquisa com IA (Groq / Gemini)",
                                 badge = "PRONTO",
@@ -881,7 +893,7 @@ fun GesturesScreen(
                             modifier = Modifier.padding(bottom = 10.dp)
                         )
 
-                        val isLockReady = uiState.hasDeviceAdminLock || uiState.hasAccessibilityService
+                        val isLockReady = uiState.hasDeviceAdminLock
                         ActionOptionItem(
                             icon = Icons.Outlined.Lock,
                             title = "Bloquear Tela",
@@ -895,8 +907,8 @@ fun GesturesScreen(
                         ActionOptionItem(
                             icon = Icons.Outlined.Notifications,
                             title = "Cortina de Notificações (Sistema)",
-                            badge = if (uiState.hasAccessibilityService) "ATIVO" else "OPCIONAL",
-                            isBadgeReady = uiState.hasAccessibilityService,
+                            badge = "COMPAT.",
+                            isBadgeReady = false,
                             isSelected = currentAction == "notifications",
                             onClick = { onSelectAction("notifications") },
                             isLight = isLight,
@@ -905,8 +917,8 @@ fun GesturesScreen(
                         ActionOptionItem(
                             icon = Icons.Outlined.SettingsApplications,
                             title = "Configurações rápidas (Sistema)",
-                            badge = if (uiState.hasAccessibilityService) "ATIVO" else "OPCIONAL",
-                            isBadgeReady = uiState.hasAccessibilityService,
+                            badge = "COMPAT.",
+                            isBadgeReady = false,
                             isSelected = currentAction == "quick_settings",
                             onClick = { onSelectAction("quick_settings") },
                             isLight = isLight,

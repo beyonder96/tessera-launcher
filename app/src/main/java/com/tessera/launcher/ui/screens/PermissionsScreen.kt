@@ -44,7 +44,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Check
@@ -215,7 +214,6 @@ fun PermissionsScreen(
         uiState.hasDeviceAdminLock,
         uiState.hasNotificationAccess,
         hasNotificationPolicyAccess,
-        uiState.hasAccessibilityService,
         uiState.hasUsageAccessPermission
     ) {
         listOf(
@@ -226,7 +224,6 @@ fun PermissionsScreen(
             uiState.hasDeviceAdminLock,
             uiState.hasNotificationAccess,
             hasNotificationPolicyAccess,
-            uiState.hasAccessibilityService,
             uiState.hasUsageAccessPermission
         ).count { it }
     }
@@ -296,7 +293,7 @@ fun PermissionsScreen(
             // Resumo Animado de Progresso
             AnimatedPermissionsProgressCard(
                 grantedCount = grantedCount,
-                totalCount = 9,
+                totalCount = 8,
                 accent = accent,
                 isLight = isLight
             )
@@ -417,7 +414,7 @@ fun PermissionsScreen(
                         subtitle = if (uiState.hasDeviceAdminLock) {
                             "Ativo via Admin do Dispositivo • toque para desativar antes de desinstalar"
                         } else {
-                            "Ativação em 1 toque sem precisar de Acessibilidade"
+                            "Ativação em 1 toque para apagar a tela com dois toques"
                         },
                         isChecked = uiState.hasDeviceAdminLock,
                         onCheckedChange = {
@@ -454,7 +451,7 @@ fun PermissionsScreen(
                 modifier = Modifier.padding(start = 6.dp, bottom = 4.dp)
             )
             Text(
-                text = "Necessárias apenas para música ao vivo, tempo de tela ou puxar a cortina nativa do Android.",
+                text = "Necessárias apenas para definir o launcher padrão, música ao vivo, tempo de tela e não perturbe.",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = secondaryTextColor,
                 modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
@@ -513,38 +510,6 @@ fun PermissionsScreen(
                                 )
                             } else {
                                 openNotificationListener()
-                            }
-                        },
-                        isLightMode = isLight,
-                        accentColor = accent,
-                        iconBoxBg = iconBoxBg,
-                        primaryTextColor = primaryTextColor,
-                        secondaryTextColor = secondaryTextColor
-                    )
-
-                    PermissionDivider(dividerColor)
-
-                    // 3. Serviço de Acessibilidade (Modo Avançado Opcional)
-                    val openAccessibilitySettings = {
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                        }
-                    }
-                    PermissionRow(
-                        icon = Icons.Outlined.AccessibilityNew,
-                        title = "Acessibilidade (Modo Avançado)",
-                        subtitle = "Opcional: puxar cortina nativa ou bloquear tela mantendo biometria",
-                        isChecked = uiState.hasAccessibilityService,
-                        onCheckedChange = {
-                            if (!uiState.hasAccessibilityService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                restrictedPrompt = RestrictedPermissionPrompt(
-                                    title = "Serviço de Acessibilidade",
-                                    openSettingsAction = { openAccessibilitySettings() }
-                                )
-                            } else {
-                                openAccessibilitySettings()
                             }
                         },
                         isLightMode = isLight,

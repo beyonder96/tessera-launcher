@@ -61,7 +61,15 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.3.11](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.3.11)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.4.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.4.0)
+
+### 🆕 Novidades na v4.4.0
+- 🏦 **Compatibilidade Total com Apps de Banco:**
+  - Serviço de Acessibilidade (`TesseraAccessibilityService`) removido definitivamente do launcher, eliminando bloqueios antifraude em aplicativos bancários. O bloqueio de tela por dois toques continua normalmente via Administrador do Dispositivo.
+- 🎙️ **Assistente de Voz Tessera (Exclusivo Master):**
+  - Novo painel flutuante Liquid Glass / Journal com Edge Aura, onda de áudio reativa, transcrição ao vivo, entrada alternativa por teclado e alternância instantânea entre resposta falada (TTS PT-BR) e modo silencioso.
+  - Acionamento por botão no dock, gesto configurável e palavra de ativação `"Tessera"` restrita exclusivamente à Tela Inicial ativa.
+  - Roteamento híbrido offline-first (`VoiceIntentRouter` para apps, busca semântica incluindo bancos, lanterna, som, mídia, Foco Zen, StandBy, tema, notas, timers/alarmes, clima, agenda, tempo de tela, cálculos/moedas e Tessera Core) com fallback para Groq/Gemini e contagem regressiva cancelável de **2s** para ações sensíveis.
 
 ### 🆕 Novidades na v4.3.11
 - 🌐 **Mensagens de Rede & Fluxo de Restauração:**

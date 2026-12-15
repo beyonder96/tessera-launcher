@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Opacity
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RssFeed
@@ -201,6 +202,16 @@ object SettingsCatalog {
             isAiOnly = true
         ),
         SettingIndexItem(
+            id = "voice_assistant",
+            title = "Assistente de Voz Tessera",
+            description = "Ativar comandos de voz, palavra de ativação \"Tessera\" na Home e leitura por voz (TTS).",
+            sectionName = "Busca",
+            targetSubScreen = SettingsSubScreen.SEARCH,
+            icon = Icons.Outlined.Mic,
+            keywords = listOf("voz", "assistente", "tessera", "microfone", "tts", "falar", "comando de voz", "wake word"),
+            isMasterOnly = true
+        ),
+        SettingIndexItem(
             id = "search_web_providers",
             title = "Motores de Busca na Web",
             description = "Ativar atalhos para Google, YouTube, Play Store e Google Maps na busca.",
@@ -319,11 +330,11 @@ object SettingsCatalog {
         SettingIndexItem(
             id = "permissions_manage",
             title = "Permissões do Sistema",
-            description = "Definir como Launcher Padrão, gerenciar acessibilidade e acesso a notificações.",
+            description = "Definir como Launcher Padrão, gerenciar bloqueio rápido e acesso a notificações.",
             sectionName = "Permissões",
             targetSubScreen = SettingsSubScreen.PERMISSIONS,
             icon = Icons.Outlined.Security,
-            keywords = listOf("permissoes", "launcher padrao", "acessibilidade", "notificacoes", "contatos", "calendario")
+            keywords = listOf("permissoes", "launcher padrao", "bloqueio", "admin", "notificacoes", "contatos", "calendario")
         ),
 
         // 11. Desenvolvedor & Atualizações (exclusivo Master)

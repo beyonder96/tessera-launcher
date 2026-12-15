@@ -189,6 +189,12 @@ class LauncherPreferences(context: Context) {
         private const val KEY_LAST_DRIVE_BACKUP_ERROR = "last_drive_backup_error"
         private const val KEY_DRIVE_BACKUP_ACCOUNT_EMAIL = "drive_backup_account_email"
 
+        // Assistente de Voz Tessera (Exclusivo Master)
+        private const val KEY_VOICE_ASSISTANT_ENABLED = "voice_assistant_enabled"
+        private const val KEY_VOICE_WAKE_WORD_ENABLED = "voice_wake_word_enabled"
+        private const val KEY_VOICE_TTS_ENABLED = "voice_tts_enabled"
+        private const val KEY_VOICE_OFFLINE_ONLY = "voice_offline_only"
+
         private val BACKUP_EXCLUDED_KEYS = setOf(
             "groq_api_key",
             KEY_GEMINI_API_KEY,
@@ -1157,6 +1163,39 @@ class LauncherPreferences(context: Context) {
         listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener
     ) {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    // Assistente de Voz Tessera (Exclusivo Master)
+    fun isVoiceAssistantEnabled(): Boolean {
+        return prefs.getBoolean(KEY_VOICE_ASSISTANT_ENABLED, true)
+    }
+
+    fun setVoiceAssistantEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_ASSISTANT_ENABLED, enabled).apply()
+    }
+
+    fun isVoiceWakeWordEnabled(): Boolean {
+        return prefs.getBoolean(KEY_VOICE_WAKE_WORD_ENABLED, false)
+    }
+
+    fun setVoiceWakeWordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_WAKE_WORD_ENABLED, enabled).apply()
+    }
+
+    fun isVoiceTtsEnabled(): Boolean {
+        return prefs.getBoolean(KEY_VOICE_TTS_ENABLED, true)
+    }
+
+    fun setVoiceTtsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_TTS_ENABLED, enabled).apply()
+    }
+
+    fun isVoiceOfflineOnly(): Boolean {
+        return prefs.getBoolean(KEY_VOICE_OFFLINE_ONLY, false)
+    }
+
+    fun setVoiceOfflineOnly(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_OFFLINE_ONLY, enabled).apply()
     }
 }
 

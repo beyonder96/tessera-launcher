@@ -15,10 +15,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tessera.launcher.data.bridge.TesseraCoreBridgeClient
 import com.tessera.launcher.data.helper.CalendarHelper
+import com.tessera.launcher.data.helper.ContactInfo
 import com.tessera.launcher.data.helper.ContactSearchHelper
 import com.tessera.launcher.data.helper.QuickSettingsHelper
 import com.tessera.launcher.data.helper.SystemInfoHelper
 import com.tessera.launcher.data.helper.TesseraCrashHandler
+import com.tessera.launcher.data.helper.TesseraVoiceEngine
+import com.tessera.launcher.data.helper.VoiceAction
+import com.tessera.launcher.data.helper.VoiceIntentRouter
+import com.tessera.launcher.data.helper.VoiceRouteResult
 import com.tessera.launcher.data.helper.deleteSavedPhotoFiles
 import com.tessera.launcher.data.helper.savePhotoToInternalStorage
 import com.tessera.launcher.data.license.LicenseActivationResult
@@ -35,7 +40,6 @@ import com.tessera.launcher.data.repository.AppRepository
 import com.tessera.launcher.data.repository.FeedRepository
 import com.tessera.launcher.data.repository.FeedResult
 import com.tessera.launcher.data.service.TesseraMediaService
-import com.tessera.launcher.data.service.TesseraAccessibilityService
 import com.tessera.launcher.data.receiver.TesseraDeviceAdminReceiver
 import com.tessera.launcher.data.helper.GoogleAuthHelper
 import com.tessera.launcher.data.helper.GoogleSignInOutcome
@@ -159,7 +163,7 @@ private fun sanitizeCommandsForTier(
 private fun sanitizeGestureAction(action: String, isMaster: Boolean): String {
     return when {
         action == "live_hud" -> "open_widgets"
-        action == "ai_search" && !isMaster -> "open_widgets"
+        (action == "ai_search" || action == "tessera_voice") && !isMaster -> "open_widgets"
         else -> action
     }
 }
@@ -182,6 +186,7 @@ class MainViewModel(
     private val categoryClassifier = com.tessera.launcher.data.helper.AppCategoryClassifier(appContext)
     private val aiEngine = com.tessera.launcher.data.helper.AiEngine()
     private val screenTimeHelper = com.tessera.launcher.data.helper.ScreenTimeHelper(appContext)
+    private val voiceEngine = TesseraVoiceEngine(appContext)
     private val paymentClient = PaymentServiceClient()
 
     private val searchAndDrawerDelegate = com.tessera.launcher.ui.viewmodel.delegates.SearchAndDrawerDelegate()
@@ -397,7 +402,12 @@ class MainViewModel(
             isAutoDriveBackupEnabled = preferences.isAutoDriveBackupEnabled(),
             lastDriveBackupAt = preferences.getLastDriveBackupAt(),
             driveBackupAccountEmail = preferences.getDriveBackupAccountEmail() ?: preferences.getGoogleAccountEmail(),
-            driveBackupError = preferences.getLastDriveBackupError()
+            driveBackupError = preferences.getLastDriveBackupError(),
+            hasRecordAudioPermission = voiceEngine.hasRecordAudioPermission(),
+            isVoiceAssistantEnabled = preferences.isVoiceAssistantEnabled(),
+            isVoiceWakeWordEnabled = preferences.isVoiceWakeWordEnabled(),
+            isVoiceTtsEnabled = preferences.isVoiceTtsEnabled(),
+            isVoiceOfflineOnly = preferences.isVoiceOfflineOnly()
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -449,6 +459,11 @@ class MainViewModel(
     private var contactsSearchJob: Job? = null
     private var calendarRefreshJob: Job? = null
     private var autoDriveBackupJob: Job? = null
+    private var voiceAssistantJob: Job? = null
+    private var voiceCountdownJob: Job? = null
+    private var pendingSensitiveVoiceAction: VoiceAction? = null
+    private var pendingAudioPermissionOpenAssistant: Boolean = false
+    private var isHomeResumedForVoice: Boolean = false
     private var lastWeatherFetchTimeMs: Long = 0L
 
     private enum class PendingDriveAction {
@@ -490,10 +505,14 @@ class MainViewModel(
 
     override fun onCleared() {
         preferences.unregisterBackupChangeListener(driveBackupPrefListener)
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        voiceEngine.shutdown()
         super.onCleared()
     }
 
     fun onLauncherResumed(context: Context) {
+        isHomeResumedForVoice = true
         refreshAutoTheme()
         refreshLicenseStatus()
         checkNotificationAccess(context)
@@ -506,7 +525,12 @@ class MainViewModel(
         if (state.isFeedOpen && (state.leftScreenMode == "widgets" || state.leftScreenMode == "both")) {
             startRamObservation()
         }
-        _uiState.update { it.copy(hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(context)) }
+        _uiState.update {
+            it.copy(
+                hasDeviceAdminLock = TesseraDeviceAdminReceiver.isAdminActive(context),
+                hasRecordAudioPermission = voiceEngine.hasRecordAudioPermission()
+            )
+        }
         if (!state.isSafeModeRecoveryOpen &&
             state.customWallpaperPath == null &&
             state.isSystemWallpaperEnabled
@@ -523,9 +547,26 @@ class MainViewModel(
         ) {
             scheduleDebouncedAutoDriveBackup(delayMs = 3_000L)
         }
+        syncWakeWordListeningState()
+    }
+
+    fun onLauncherPaused() {
+        isHomeResumedForVoice = false
+        voiceEngine.stopWakeWordLoop()
+        if (_uiState.value.isWakeWordListeningActive) {
+            _uiState.update { it.copy(isWakeWordListeningActive = false) }
+        }
     }
 
     fun onLauncherStopped() {
+        isHomeResumedForVoice = false
+        voiceEngine.stopWakeWordLoop()
+        if (!_uiState.value.voiceAssistantState.isOpen) {
+            voiceEngine.stopListening()
+        }
+        if (_uiState.value.isWakeWordListeningActive) {
+            _uiState.update { it.copy(isWakeWordListeningActive = false) }
+        }
         if (_uiState.value.isPinUnlocked) {
             lockHiddenApps()
         }
@@ -1609,6 +1650,10 @@ class MainViewModel(
     fun handleBackPress(): Boolean {
         val state = _uiState.value
         return when {
+            state.voiceAssistantState.isOpen -> {
+                closeVoiceAssistant()
+                true
+            }
             state.isSafeModeRecoveryOpen -> {
                 dismissSafeModeRecovery()
                 true
@@ -1876,7 +1921,6 @@ class MainViewModel(
             }
             actionKey == "notifications" -> {
                 val res = GestureFallbackResolver.resolveSystemShade(
-                    tryAccessibilityShade = { TesseraAccessibilityService.openNotifications() },
                     tryLegacyStatusBarReflection = { tryExpandSystemStatusBar("expandNotificationsPanel", context) }
                 )
                 if (res == GestureFallbackResolver.SystemShadeResolution.NEEDS_SETUP) {
@@ -1885,7 +1929,6 @@ class MainViewModel(
             }
             actionKey == "quick_settings" -> {
                 val res = GestureFallbackResolver.resolveSystemShade(
-                    tryAccessibilityShade = { TesseraAccessibilityService.openQuickSettings() },
                     tryLegacyStatusBarReflection = { tryExpandSystemStatusBar("expandSettingsPanel", context) }
                 )
                 if (res == GestureFallbackResolver.SystemShadeResolution.NEEDS_SETUP) {
@@ -1898,7 +1941,6 @@ class MainViewModel(
             }
             actionKey == "lock_screen" -> {
                 val res = GestureFallbackResolver.resolveLockScreen(
-                    tryAccessibilityLock = { TesseraAccessibilityService.lockScreen() },
                     tryDeviceAdminLock = { TesseraDeviceAdminReceiver.lockNow(context) }
                 )
                 if (res == GestureFallbackResolver.LockResolution.NEEDS_SETUP) {
@@ -1929,6 +1971,11 @@ class MainViewModel(
                 } else {
                     expandSearch()
                     openDrawer()
+                }
+            }
+            actionKey == "tessera_voice" -> {
+                if (_uiState.value.isMasterAccess && _uiState.value.isVoiceAssistantEnabled) {
+                    openVoiceAssistant(context)
                 }
             }
             actionKey.startsWith("app:") -> {
@@ -2495,14 +2542,6 @@ class MainViewModel(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         }
 
-        val hasA11y = try {
-            val enabledServices = android.provider.Settings.Secure.getString(
-                context.contentResolver,
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-            enabledServices.contains(context.packageName)
-        } catch (_: Exception) { false }
-
         val hasUsage = screenTimeHelper.hasUsagePermission()
         val hasDeviceAdmin = TesseraDeviceAdminReceiver.isAdminActive(context)
 
@@ -2511,12 +2550,12 @@ class MainViewModel(
                 isDefaultLauncher = isDefault,
                 hasMusicPermission = hasMusic,
                 hasMediaImagesPermission = hasImages,
-                hasAccessibilityService = hasA11y,
                 hasDeviceAdminLock = hasDeviceAdmin,
                 hasUsageAccessPermission = hasUsage,
                 hasContactsPermission = contactSearchHelper.hasContactsPermission(),
                 hasNotificationAccess = TesseraMediaService.isNotificationAccessGranted(context),
-                hasLocationPermission = weatherHelper.hasLocationPermission()
+                hasLocationPermission = weatherHelper.hasLocationPermission(),
+                hasRecordAudioPermission = voiceEngine.hasRecordAudioPermission()
             )
         }
         if (weatherHelper.hasLocationPermission()) {
@@ -2981,28 +3020,32 @@ class MainViewModel(
 
                 // Gestos
                 isDoubleTapEnabled = preferences.isDoubleTapEnabled(),
-                doubleTapAction = preferences.getDoubleTapAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                doubleTapAction = sanitizeGestureAction(preferences.getDoubleTapAction(), isMaster),
                 isHoldEnabled = preferences.isHoldEnabled(),
-                holdAction = preferences.getHoldAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                holdAction = sanitizeGestureAction(preferences.getHoldAction(), isMaster),
                 isSwipeDownEnabled = preferences.isSwipeDownEnabled(),
-                swipeDownAction = preferences.getSwipeDownAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeDownAction = sanitizeGestureAction(preferences.getSwipeDownAction(), isMaster),
                 isSwipeUpEnabled = preferences.isSwipeUpEnabled(),
-                swipeUpAction = preferences.getSwipeUpAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeUpAction = sanitizeGestureAction(preferences.getSwipeUpAction(), isMaster),
                 isSwipeLeftEnabled = preferences.isSwipeLeftEnabled(),
-                swipeLeftAction = preferences.getSwipeLeftAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeLeftAction = sanitizeGestureAction(preferences.getSwipeLeftAction(), isMaster),
                 isSwipeRightEnabled = preferences.isSwipeRightEnabled(),
-                swipeRightAction = preferences.getSwipeRightAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeRightAction = sanitizeGestureAction(preferences.getSwipeRightAction(), isMaster),
                 isSwipeDownTwoFingersEnabled = preferences.isSwipeDownTwoFingersEnabled(),
-                swipeDownTwoFingersAction = preferences.getSwipeDownTwoFingersAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeDownTwoFingersAction = sanitizeGestureAction(preferences.getSwipeDownTwoFingersAction(), isMaster),
                 isSwipeUpTwoFingersEnabled = preferences.isSwipeUpTwoFingersEnabled(),
-                swipeUpTwoFingersAction = preferences.getSwipeUpTwoFingersAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                swipeUpTwoFingersAction = sanitizeGestureAction(preferences.getSwipeUpTwoFingersAction(), isMaster),
                 isPinchInEnabled = preferences.isPinchInEnabled(),
-                pinchInAction = preferences.getPinchInAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                pinchInAction = sanitizeGestureAction(preferences.getPinchInAction(), isMaster),
                 isPinchOutEnabled = preferences.isPinchOutEnabled(),
-                pinchOutAction = preferences.getPinchOutAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                pinchOutAction = sanitizeGestureAction(preferences.getPinchOutAction(), isMaster),
                 isDoubleFingerTapEnabled = preferences.isDoubleFingerTapEnabled(),
-                doubleFingerTapAction = preferences.getDoubleFingerTapAction().let { if (!isMaster && it == "ai_search") "open_widgets" else it },
+                doubleFingerTapAction = sanitizeGestureAction(preferences.getDoubleFingerTapAction(), isMaster),
                 isGeminiGlowEnabled = preferences.isGeminiGlowEnabled() && isMaster,
+                isVoiceAssistantEnabled = preferences.isVoiceAssistantEnabled(),
+                isVoiceWakeWordEnabled = preferences.isVoiceWakeWordEnabled(),
+                isVoiceTtsEnabled = preferences.isVoiceTtsEnabled(),
+                isVoiceOfflineOnly = preferences.isVoiceOfflineOnly(),
 
                 // Busca em Apps
                 inAppSearchPackages = preferences.getInAppSearchPackages(),
@@ -4308,6 +4351,969 @@ class MainViewModel(
                     driveBackupMessage = msg
                 )
             }
+        }
+    }
+
+    // =========================================================================
+    // Assistente de Voz Tessera (Exclusivo Master)
+    // =========================================================================
+
+    fun setVoiceAssistantEnabled(enabled: Boolean) {
+        if (!_uiState.value.isMasterAccess) return
+        preferences.setVoiceAssistantEnabled(enabled)
+        _uiState.update { it.copy(isVoiceAssistantEnabled = enabled) }
+        if (!enabled) {
+            closeVoiceAssistant()
+        }
+        syncWakeWordListeningState()
+    }
+
+    fun setVoiceWakeWordEnabled(enabled: Boolean, onNeedPermission: (() -> Unit)? = null) {
+        if (!_uiState.value.isMasterAccess) return
+        if (enabled && !voiceEngine.hasRecordAudioPermission()) {
+            pendingAudioPermissionOpenAssistant = false
+            preferences.setVoiceWakeWordEnabled(true)
+            _uiState.update { it.copy(isVoiceWakeWordEnabled = true) }
+            onNeedPermission?.invoke()
+            return
+        }
+        preferences.setVoiceWakeWordEnabled(enabled)
+        _uiState.update { it.copy(isVoiceWakeWordEnabled = enabled) }
+        syncWakeWordListeningState()
+    }
+
+    fun setVoiceTtsEnabled(enabled: Boolean) {
+        if (!_uiState.value.isMasterAccess) return
+        preferences.setVoiceTtsEnabled(enabled)
+        _uiState.update { it.copy(isVoiceTtsEnabled = enabled) }
+        if (!enabled) {
+            stopVoiceSpeaking()
+        }
+    }
+
+    fun toggleVoiceTts() {
+        setVoiceTtsEnabled(!_uiState.value.isVoiceTtsEnabled)
+    }
+
+    fun setVoiceOfflineOnly(enabled: Boolean) {
+        if (!_uiState.value.isMasterAccess) return
+        preferences.setVoiceOfflineOnly(enabled)
+        _uiState.update { it.copy(isVoiceOfflineOnly = enabled) }
+    }
+
+    fun onRecordAudioPermissionResult(granted: Boolean, context: Context) {
+        _uiState.update { it.copy(hasRecordAudioPermission = granted) }
+        if (granted) {
+            if (pendingAudioPermissionOpenAssistant || _uiState.value.voiceAssistantState.isOpen) {
+                pendingAudioPermissionOpenAssistant = false
+                openVoiceAssistant(context)
+            } else {
+                syncWakeWordListeningState()
+            }
+        } else {
+            pendingAudioPermissionOpenAssistant = false
+            if (_uiState.value.isVoiceWakeWordEnabled) {
+                preferences.setVoiceWakeWordEnabled(false)
+                _uiState.update { it.copy(isVoiceWakeWordEnabled = false) }
+            }
+            if (_uiState.value.voiceAssistantState.isOpen) {
+                _uiState.update {
+                    it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(
+                            phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                            errorMessage = "Permissão de microfone negada. Você ainda pode digitar comandos abaixo."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun prepareAudioPermissionForAssistant() {
+        pendingAudioPermissionOpenAssistant = true
+    }
+
+    fun syncWakeWordListeningState() {
+        val state = _uiState.value
+        val shouldListenWake = isHomeResumedForVoice &&
+            state.isMasterAccess &&
+            state.isVoiceAssistantEnabled &&
+            state.isVoiceWakeWordEnabled &&
+            voiceEngine.hasRecordAudioPermission() &&
+            !state.voiceAssistantState.isOpen &&
+            !state.isDrawerOpen &&
+            !state.isSettingsOpen &&
+            !state.isFeedOpen &&
+            !state.shouldShowOnboarding &&
+            !state.isPhotoStandByOpen &&
+            !state.isNotificationsHubOpen &&
+            !state.isCheckoutModalOpen &&
+            !state.isWidgetPickerOpen
+
+        if (!shouldListenWake) {
+            voiceEngine.stopWakeWordLoop()
+            if (state.isWakeWordListeningActive) {
+                _uiState.update { it.copy(isWakeWordListeningActive = false) }
+            }
+            return
+        }
+
+        if (state.isWakeWordListeningActive) return
+        _uiState.update { it.copy(isWakeWordListeningActive = true) }
+        voiceEngine.startWakeWordLoop(
+            onWakeDetected = { wakeMatch ->
+                _uiState.update { it.copy(isWakeWordListeningActive = false) }
+                if (wakeMatch.trailingCommand.isNotBlank()) {
+                    openVoiceAssistantWithCommand(wakeMatch.trailingCommand, appContext)
+                } else {
+                    openVoiceAssistant(appContext)
+                }
+            },
+            onLoopStopped = {
+                _uiState.update { it.copy(isWakeWordListeningActive = false) }
+            }
+        )
+    }
+
+    fun openVoiceAssistant(context: Context) {
+        val state = _uiState.value
+        if (!state.isMasterAccess || !state.isVoiceAssistantEnabled) return
+
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        voiceEngine.stopWakeWordLoop()
+        voiceEngine.stopSpeaking()
+
+        val hasAudioPerm = voiceEngine.hasRecordAudioPermission()
+        _uiState.update {
+            it.copy(
+                hasRecordAudioPermission = hasAudioPerm,
+                isWakeWordListeningActive = false,
+                voiceAssistantState = com.tessera.launcher.ui.state.VoiceAssistantState(
+                    isOpen = true,
+                    phase = if (hasAudioPerm) {
+                        com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING
+                    } else {
+                        com.tessera.launcher.ui.state.VoiceAssistantPhase.NEEDS_PERMISSION
+                    },
+                    statusSubtitle = if (hasAudioPerm) "Fale um comando ou pergunta" else ""
+                )
+            )
+        }
+
+        if (hasAudioPerm) {
+            startVoiceListeningInternal(context)
+        }
+    }
+
+    private fun openVoiceAssistantWithCommand(command: String, context: Context) {
+        val state = _uiState.value
+        if (!state.isMasterAccess || !state.isVoiceAssistantEnabled) return
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        voiceEngine.stopWakeWordLoop()
+        voiceEngine.stopSpeaking()
+
+        _uiState.update {
+            it.copy(
+                isWakeWordListeningActive = false,
+                voiceAssistantState = com.tessera.launcher.ui.state.VoiceAssistantState(
+                    isOpen = true,
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.THINKING,
+                    transcript = command,
+                    statusSubtitle = "Executando..."
+                )
+            )
+        }
+        processVoiceTranscript(command, context)
+    }
+
+    fun retryVoiceListening(context: Context) {
+        if (!_uiState.value.isMasterAccess) return
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        voiceEngine.stopSpeaking()
+
+        if (!voiceEngine.hasRecordAudioPermission()) {
+            _uiState.update {
+                it.copy(
+                    hasRecordAudioPermission = false,
+                    voiceAssistantState = com.tessera.launcher.ui.state.VoiceAssistantState(
+                        isOpen = true,
+                        phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.NEEDS_PERMISSION
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = com.tessera.launcher.ui.state.VoiceAssistantState(
+                    isOpen = true,
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING,
+                    statusSubtitle = "Fale um comando ou pergunta"
+                )
+            )
+        }
+        startVoiceListeningInternal(context)
+    }
+
+    fun closeVoiceAssistant() {
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        voiceEngine.stopListening()
+        voiceEngine.stopSpeaking()
+        _uiState.update {
+            it.copy(voiceAssistantState = com.tessera.launcher.ui.state.VoiceAssistantState())
+        }
+        syncWakeWordListeningState()
+    }
+
+    fun submitVoiceTextCommand(text: String, context: Context) {
+        if (!_uiState.value.isMasterAccess) return
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        voiceAssistantJob?.cancel()
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        voiceEngine.stopListening()
+        voiceEngine.stopSpeaking()
+
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = it.voiceAssistantState.copy(
+                    isOpen = true,
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.THINKING,
+                    transcript = clean,
+                    rmsLevel = 0f,
+                    statusSubtitle = "Analisando..."
+                )
+            )
+        }
+        processVoiceTranscript(clean, context)
+    }
+
+    private fun startVoiceListeningInternal(context: Context) {
+        voiceEngine.startCommandListening(
+            onReady = {
+                _uiState.update {
+                    if (!it.voiceAssistantState.isOpen) it
+                    else it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(
+                            phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING,
+                            rmsLevel = 0.08f
+                        )
+                    )
+                }
+            },
+            onRmsChanged = { rms ->
+                _uiState.update {
+                    if (!it.voiceAssistantState.isOpen ||
+                        it.voiceAssistantState.phase != com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING
+                    ) it else it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(rmsLevel = rms)
+                    )
+                }
+            },
+            onPartialTranscript = { partial ->
+                _uiState.update {
+                    if (!it.voiceAssistantState.isOpen) it
+                    else it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(transcript = partial)
+                    )
+                }
+            },
+            onFinalTranscript = { finalText ->
+                _uiState.update {
+                    if (!it.voiceAssistantState.isOpen) it
+                    else it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(
+                            phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.THINKING,
+                            transcript = finalText,
+                            rmsLevel = 0f,
+                            statusSubtitle = "Analisando..."
+                        )
+                    )
+                }
+                processVoiceTranscript(finalText, context)
+            },
+            onError = { message ->
+                _uiState.update {
+                    if (!it.voiceAssistantState.isOpen) it
+                    else it.copy(
+                        voiceAssistantState = it.voiceAssistantState.copy(
+                            phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                            rmsLevel = 0f,
+                            errorMessage = message
+                        )
+                    )
+                }
+            }
+        )
+    }
+
+    private fun processVoiceTranscript(transcript: String, context: Context) {
+        voiceAssistantJob?.cancel()
+        voiceAssistantJob = viewModelScope.launch {
+            val state = _uiState.value
+            val isCoreInstalled = TesseraCoreBridgeClient.isCoreInstalled()
+            val route = withContext(Dispatchers.Default) {
+                VoiceIntentRouter.route(
+                    rawTranscript = transcript,
+                    installedApps = allApps,
+                    allowAiFallback = !state.isVoiceOfflineOnly,
+                    isCoreAvailable = isCoreInstalled
+                )
+            }
+
+            when (route) {
+                is VoiceRouteResult.EmptyOrWakeOnly -> {
+                    _uiState.update {
+                        it.copy(
+                            voiceAssistantState = it.voiceAssistantState.copy(
+                                phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING,
+                                transcript = "",
+                                statusSubtitle = route.message
+                            )
+                        )
+                    }
+                    startVoiceListeningInternal(context)
+                }
+
+                is VoiceRouteResult.Action -> {
+                    handleRoutedVoiceAction(route.action, context)
+                }
+
+                is VoiceRouteResult.UnsupportedOffline -> {
+                    val msg = "Modo 100% offline ativo e nenhum comando local correspondeu a \"$transcript\"."
+                    _uiState.update {
+                        it.copy(
+                            voiceAssistantState = it.voiceAssistantState.copy(
+                                phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                                errorMessage = msg
+                            )
+                        )
+                    }
+                }
+
+                is VoiceRouteResult.AskAi -> {
+                    _uiState.update {
+                        it.copy(
+                            voiceAssistantState = it.voiceAssistantState.copy(
+                                phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.THINKING,
+                                statusSubtitle = "Consultando IA..."
+                            )
+                        )
+                    }
+                    val provider = _uiState.value.aiProvider
+                    val apiKey = if (provider.equals("GEMINI", ignoreCase = true)) {
+                        _uiState.value.geminiApiKey
+                    } else {
+                        _uiState.value.groqApiKey
+                    }
+                    when (val result = aiEngine.query(route.cleanPrompt, provider = provider, apiKey = apiKey)) {
+                        is com.tessera.launcher.data.helper.AiAnswerResult.Success -> {
+                            _uiState.update {
+                                it.copy(
+                                    voiceAssistantState = it.voiceAssistantState.copy(
+                                        phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.AI_REPLY,
+                                        aiReplyText = result.answer,
+                                        aiProviderLabel = result.provider
+                                    )
+                                )
+                            }
+                            maybeSpeakVoiceText(result.answer)
+                        }
+                        is com.tessera.launcher.data.helper.AiAnswerResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    voiceAssistantState = it.voiceAssistantState.copy(
+                                        phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                                        errorMessage = result.message
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleRoutedVoiceAction(action: VoiceAction, context: Context) {
+        when (action) {
+            is VoiceAction.CallContact -> {
+                if (!contactSearchHelper.hasContactsPermission()) {
+                    openDialerWithNumber("", action.contactQuery, context)
+                    return
+                }
+                val matches = withContext(Dispatchers.IO) {
+                    contactSearchHelper.searchContacts(action.contactQuery, limit = 5)
+                }
+                when {
+                    matches.isEmpty() -> {
+                        _uiState.update {
+                            it.copy(
+                                voiceAssistantState = it.voiceAssistantState.copy(
+                                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                                    errorMessage = "Não encontrei o contato \"${action.contactQuery}\"."
+                                )
+                            )
+                        }
+                    }
+                    matches.size == 1 -> {
+                        val c = matches.first()
+                        scheduleSensitiveCountdown(
+                            action = VoiceAction.CallContact("${c.name} (${c.phoneNumber})"),
+                            subtitle = "Ligando em 2 segundos...",
+                            resolvedContact = c,
+                            contactMode = "CALL",
+                            contactMessage = null,
+                            context = context
+                        )
+                    }
+                    else -> {
+                        _uiState.update {
+                            it.copy(
+                                voiceAssistantState = it.voiceAssistantState.copy(
+                                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.CONTACT_PICKER,
+                                    statusTitle = "Escolha quem ligar:",
+                                    contactCandidates = matches,
+                                    pendingContactMode = "CALL",
+                                    pendingContactMessage = null
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            is VoiceAction.WhatsAppMessage -> {
+                if (!contactSearchHelper.hasContactsPermission()) {
+                    launchWhatsAppDirect(phone = null, message = action.message, context = context)
+                    return
+                }
+                val matches = withContext(Dispatchers.IO) {
+                    contactSearchHelper.searchContacts(action.contactQuery, limit = 5)
+                }
+                when {
+                    matches.isEmpty() -> {
+                        _uiState.update {
+                            it.copy(
+                                voiceAssistantState = it.voiceAssistantState.copy(
+                                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                                    errorMessage = "Não encontrei o contato \"${action.contactQuery}\" na agenda."
+                                )
+                            )
+                        }
+                    }
+                    matches.size == 1 -> {
+                        val c = matches.first()
+                        scheduleSensitiveCountdown(
+                            action = VoiceAction.WhatsAppMessage(c.name, action.message),
+                            subtitle = "Abrindo WhatsApp em 2 segundos...",
+                            resolvedContact = c,
+                            contactMode = "WHATSAPP",
+                            contactMessage = action.message,
+                            context = context
+                        )
+                    }
+                    else -> {
+                        _uiState.update {
+                            it.copy(
+                                voiceAssistantState = it.voiceAssistantState.copy(
+                                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.CONTACT_PICKER,
+                                    statusTitle = "Escolha o contato no WhatsApp:",
+                                    contactCandidates = matches,
+                                    pendingContactMode = "WHATSAPP",
+                                    pendingContactMessage = action.message
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (action.isSensitive) {
+                    scheduleSensitiveCountdown(
+                        action = action,
+                        subtitle = "Executando em 2 segundos...",
+                        context = context
+                    )
+                } else {
+                    executeImmediateSafeAction(action, context)
+                }
+            }
+        }
+    }
+
+    private var pendingResolvedContact: ContactInfo? = null
+    private var pendingResolvedContactMode: String? = null
+    private var pendingResolvedContactMsg: String? = null
+
+    private fun scheduleSensitiveCountdown(
+        action: VoiceAction,
+        subtitle: String,
+        resolvedContact: ContactInfo? = null,
+        contactMode: String? = null,
+        contactMessage: String? = null,
+        context: Context
+    ) {
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = action
+        pendingResolvedContact = resolvedContact
+        pendingResolvedContactMode = contactMode
+        pendingResolvedContactMsg = contactMessage
+        val token = System.currentTimeMillis()
+
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = it.voiceAssistantState.copy(
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.COUNTDOWN,
+                    actionLabel = action.displayTitle,
+                    actionIconKey = action.iconKey,
+                    statusTitle = action.displayTitle,
+                    statusSubtitle = subtitle,
+                    countdownTotalMs = 2_000,
+                    countdownRemainingMs = 2_000,
+                    pendingActionToken = token
+                )
+            )
+        }
+
+        voiceCountdownJob = viewModelScope.launch {
+            delay(2_000L)
+            confirmVoiceCountdownNow(context)
+        }
+    }
+
+    fun cancelVoiceCountdown() {
+        voiceCountdownJob?.cancel()
+        pendingSensitiveVoiceAction = null
+        pendingResolvedContact = null
+        pendingResolvedContactMode = null
+        pendingResolvedContactMsg = null
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = it.voiceAssistantState.copy(
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.LISTENING,
+                    transcript = "",
+                    statusSubtitle = "Ação cancelada. Pode falar outro comando."
+                )
+            )
+        }
+        startVoiceListeningInternal(appContext)
+    }
+
+    fun selectVoiceContact(contact: ContactInfo, context: Context) {
+        val state = _uiState.value.voiceAssistantState
+        val mode = state.pendingContactMode ?: "CALL"
+        val message = state.pendingContactMessage
+        val action = if (mode == "WHATSAPP") {
+            VoiceAction.WhatsAppMessage(contact.name, message)
+        } else {
+            VoiceAction.CallContact("${contact.name} (${contact.phoneNumber})")
+        }
+        scheduleSensitiveCountdown(
+            action = action,
+            subtitle = if (mode == "WHATSAPP") "Abrindo WhatsApp em 2 segundos..." else "Ligando em 2 segundos...",
+            resolvedContact = contact,
+            contactMode = mode,
+            contactMessage = message,
+            context = context
+        )
+    }
+
+    fun confirmVoiceCountdownNow(context: Context) {
+        voiceCountdownJob?.cancel()
+        val action = pendingSensitiveVoiceAction ?: return
+        val contact = pendingResolvedContact
+        val mode = pendingResolvedContactMode
+        val message = pendingResolvedContactMsg
+        pendingSensitiveVoiceAction = null
+        pendingResolvedContact = null
+        pendingResolvedContactMode = null
+        pendingResolvedContactMsg = null
+
+        viewModelScope.launch {
+            when (action) {
+                is VoiceAction.LockScreen -> {
+                    val res = GestureFallbackResolver.resolveLockScreen(
+                        tryDeviceAdminLock = { TesseraDeviceAdminReceiver.lockNow(context) }
+                    )
+                    if (res == GestureFallbackResolver.LockResolution.LOCKED_BY_DEVICE_ADMIN) {
+                        closeVoiceAssistant()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLockGestureSetupDialogOpen = true,
+                                voiceAssistantState = it.voiceAssistantState.copy(
+                                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                                    errorMessage = "Ative o Administrador do Dispositivo para bloquear a tela."
+                                )
+                            )
+                        }
+                    }
+                }
+                is VoiceAction.DriveBackupNow -> {
+                    closeVoiceAssistant()
+                    backupToGoogleDriveNow(context) {
+                        openSettingsAt(com.tessera.launcher.ui.state.SettingsSubScreen.EXTRAS)
+                    }
+                }
+                is VoiceAction.CallContact -> {
+                    val number = contact?.phoneNumber.orEmpty()
+                    closeVoiceAssistant()
+                    openDialerWithNumber(number, action.contactQuery, context)
+                }
+                is VoiceAction.WhatsAppMessage -> {
+                    closeVoiceAssistant()
+                    launchWhatsAppDirect(contact?.phoneNumber, message, context)
+                }
+                is VoiceAction.CoreTransaction -> {
+                    val res = TesseraCoreBridgeClient.quickTransaction(
+                        amount = action.amount,
+                        type = action.type,
+                        description = action.description
+                    )
+                    res.onSuccess { msg ->
+                        showVoiceDoneAndMaybeSpeak(
+                            title = action.displayTitle,
+                            subtitle = msg,
+                            iconKey = action.iconKey,
+                            spoken = msg
+                        )
+                    }.onFailure { err ->
+                        showVoiceError(err.localizedMessage ?: "Falha ao registrar no Tessera Core.")
+                    }
+                }
+                is VoiceAction.CoreMarket -> {
+                    TesseraCoreBridgeClient.addMarketItems(action.items)
+                        .onSuccess { msg ->
+                            showVoiceDoneAndMaybeSpeak(action.displayTitle, msg, action.iconKey, msg)
+                        }
+                        .onFailure { err ->
+                            showVoiceError(err.localizedMessage ?: "Falha ao adicionar ao mercado.")
+                        }
+                }
+                is VoiceAction.CorePunchClock -> {
+                    TesseraCoreBridgeClient.punchTimeClock("TOGGLE")
+                        .onSuccess { msg ->
+                            showVoiceDoneAndMaybeSpeak(action.displayTitle, msg, action.iconKey, msg)
+                        }
+                        .onFailure { err ->
+                            showVoiceError(err.localizedMessage ?: "Falha ao bater ponto.")
+                        }
+                }
+                is VoiceAction.CoreWater -> {
+                    TesseraCoreBridgeClient.logHealth(waterMl = action.ml)
+                        .onSuccess { msg ->
+                            showVoiceDoneAndMaybeSpeak(action.displayTitle, msg, action.iconKey, "Água registrada.")
+                        }
+                        .onFailure { err ->
+                            showVoiceError(err.localizedMessage ?: "Falha ao registrar hidratação.")
+                        }
+                }
+                is VoiceAction.CoreWeight -> {
+                    TesseraCoreBridgeClient.logHealth(weightKg = action.kg)
+                        .onSuccess { msg ->
+                            showVoiceDoneAndMaybeSpeak(action.displayTitle, msg, action.iconKey, "Peso atualizado.")
+                        }
+                        .onFailure { err ->
+                            showVoiceError(err.localizedMessage ?: "Falha ao registrar peso.")
+                        }
+                }
+                else -> {}
+            }
+        }
+    }
+
+    private suspend fun executeImmediateSafeAction(action: VoiceAction, context: Context) {
+        when (action) {
+            is VoiceAction.OpenApp -> {
+                showVoiceDoneAndMaybeSpeak(
+                    title = action.displayTitle,
+                    subtitle = "Abrindo aplicativo...",
+                    iconKey = action.iconKey,
+                    spoken = "Abrindo ${action.app.label}"
+                )
+                delay(240L)
+                closeVoiceAssistant()
+                launchApp(action.app)
+            }
+            is VoiceAction.OpenSettings -> {
+                closeVoiceAssistant()
+                openSettingsAt(action.screen)
+            }
+            is VoiceAction.ToggleTorch -> {
+                val desired = action.desiredState
+                if (desired == null || desired != _uiState.value.isTorchOn) {
+                    toggleTorch()
+                }
+                val isOnNow = desired ?: !_uiState.value.isTorchOn
+                val text = if (isOnNow) "Lanterna ligada." else "Lanterna desligada."
+                showVoiceDoneAndMaybeSpeak(text, "Controle rápido", action.iconKey, text)
+            }
+            is VoiceAction.SetRingerMode -> {
+                val target = when (action.mode) {
+                    "SILENT" -> android.media.AudioManager.RINGER_MODE_SILENT
+                    "VIBRATE" -> android.media.AudioManager.RINGER_MODE_VIBRATE
+                    else -> android.media.AudioManager.RINGER_MODE_NORMAL
+                }
+                quickSettingsHelper.setRingerMode(target)
+                showVoiceDoneAndMaybeSpeak(action.displayTitle, "Áudio do aparelho atualizado", action.iconKey, action.displayTitle)
+            }
+            is VoiceAction.MediaControl -> {
+                if (!_uiState.value.hasNotificationAccess) {
+                    showVoiceError("Ative o Acesso a Notificações em Permissões para controlar músicas.")
+                    return
+                }
+                when (action.command) {
+                    "NEXT" -> skipNextMedia()
+                    "PREV" -> skipPreviousMedia()
+                    else -> togglePlayPauseMedia()
+                }
+                showVoiceDoneAndMaybeSpeak(action.displayTitle, "Mídia controlada", action.iconKey, null)
+            }
+            is VoiceAction.StartZenMode -> {
+                startZenMode(action.minutes)
+                val msg = "Modo Foco ativado por ${action.minutes} minutos."
+                showVoiceDoneAndMaybeSpeak(msg, "Apps de distração bloqueados", action.iconKey, msg)
+            }
+            is VoiceAction.StopZenMode -> {
+                stopZenMode()
+                showVoiceDoneAndMaybeSpeak("Modo Foco desativado", "Todos os apps liberados", action.iconKey, "Modo Foco desativado.")
+            }
+            is VoiceAction.OpenStandBy -> {
+                closeVoiceAssistant()
+                openPhotoStandBy()
+            }
+            is VoiceAction.SetThemeMode -> {
+                setThemeMode(action.mode)
+                showVoiceDoneAndMaybeSpeak(action.displayTitle, "Tema atualizado", action.iconKey, action.displayTitle)
+            }
+            is VoiceAction.AddNote -> {
+                addNoteTask(action.text)
+                showVoiceDoneAndMaybeSpeak("Nota salva", action.text, action.iconKey, "Anotado.")
+            }
+            is VoiceAction.SetTimer -> {
+                val ok = runCatching {
+                    val intent = android.content.Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                        putExtra(android.provider.AlarmClock.EXTRA_LENGTH, action.seconds)
+                        putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    closeVoiceAssistant()
+                } else {
+                    showVoiceError("Não foi possível abrir o relógio para definir o timer.")
+                }
+            }
+            is VoiceAction.SetAlarm -> {
+                val ok = runCatching {
+                    val intent = android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                        putExtra(android.provider.AlarmClock.EXTRA_HOUR, action.hour)
+                        putExtra(android.provider.AlarmClock.EXTRA_MINUTES, action.minute)
+                        putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    closeVoiceAssistant()
+                } else {
+                    showVoiceError("Não foi possível abrir o relógio para agendar o alarme.")
+                }
+            }
+            is VoiceAction.QueryWeather -> {
+                val weather = _uiState.value.weatherInfo
+                if (weather == null) {
+                    refreshWeather(force = true)
+                    showVoiceDoneAndMaybeSpeak(
+                        "Clima indisponível",
+                        "Verifique a localização em Permissões ou cidade manual nos Widgets.",
+                        action.iconKey,
+                        "Ainda não tenho a previsão do tempo carregada."
+                    )
+                } else {
+                    val reply = "Em ${weather.cityName}, faz ${weather.displayTemperature} com ${weather.condition.lowercase()} e sensação de ${weather.displayApparent}."
+                    showVoiceDoneAndMaybeSpeak("${weather.displayTemperature} • ${weather.cityName}", reply, action.iconKey, reply)
+                }
+            }
+            is VoiceAction.QueryCalendar -> {
+                val events = _uiState.value.upcomingCalendarEvents
+                if (!_uiState.value.hasCalendarPermission) {
+                    showVoiceError("Ative a permissão de Agenda em Permissões para eu consultar seus compromissos.")
+                } else if (events.isEmpty()) {
+                    val msg = "Você não tem compromissos próximos na agenda."
+                    showVoiceDoneAndMaybeSpeak("Agenda livre", msg, action.iconKey, msg)
+                } else {
+                    val next = events.first()
+                    val msg = "Seu próximo compromisso é \"${next.title}\" às ${next.timeFormatted}."
+                    showVoiceDoneAndMaybeSpeak(next.title, msg, action.iconKey, msg)
+                }
+            }
+            is VoiceAction.QueryScreenTime -> {
+                val info = _uiState.value.screenTimeInfo
+                if (info == null || !info.hasPermission) {
+                    showVoiceError("Ative o Acesso a Dados de Uso em Permissões para consultar o tempo de tela.")
+                } else {
+                    val topApp = info.topApps.firstOrNull()?.let { " O mais usado foi ${it.appName} (${it.formattedTime})." }.orEmpty()
+                    val msg = "Você usou o celular por ${info.formattedTotalTime} hoje.$topApp"
+                    showVoiceDoneAndMaybeSpeak("Uso hoje: ${info.formattedTotalTime}", msg, action.iconKey, msg)
+                }
+            }
+            is VoiceAction.ExternalSearch -> {
+                val encoded = Uri.encode(action.query)
+                val uri = when (action.engine) {
+                    "YOUTUBE" -> Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+                    "MAPS" -> Uri.parse("geo:0,0?q=$encoded")
+                    else -> Uri.parse("https://www.google.com/search?q=$encoded")
+                }
+                closeVoiceAssistant()
+                runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            }
+            is VoiceAction.LocalOmni -> {
+                val r = action.omniResult
+                val detail = listOfNotNull(r.primaryResult, r.secondaryDetail).joinToString(" — ")
+                showVoiceDoneAndMaybeSpeak(r.primaryResult, r.secondaryDetail.orEmpty(), action.iconKey, r.primaryResult)
+            }
+            is VoiceAction.CoreBalance -> {
+                val snap = TesseraCoreBridgeClient.snapshot.value
+                if (snap == null || !snap.hasSyncedData) {
+                    showVoiceError("Tessera Core não sincronizado ainda.")
+                } else if (snap.isFinanceMasked) {
+                    showVoiceDoneAndMaybeSpeak("Valores ocultos", "Desative a máscara no Tessera Core para ver valores.", action.iconKey, "Seus valores financeiros estão ocultos por privacidade.")
+                } else {
+                    val value = if (action.kind == "VR") snap.financeVrBalance else snap.financeBalance
+                    val formatted = "R$ %.2f".format(value).replace('.', ',')
+                    val title = if (action.kind == "VR") "Saldo VR: $formatted" else "Saldo Geral: $formatted"
+                    showVoiceDoneAndMaybeSpeak(title, "Sincronizado do Tessera Core", action.iconKey, "Seu $title")
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun openDialerWithNumber(phoneNumber: String, fallbackName: String, context: Context) {
+        val clean = phoneNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        runCatching {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_DIAL,
+                if (clean.isNotBlank()) Uri.parse("tel:$clean") else Uri.parse("tel:")
+            ).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            showVoiceError("Não foi possível abrir o discador para $fallbackName.")
+        }
+    }
+
+    private fun launchWhatsAppDirect(phone: String?, message: String?, context: Context) {
+        val digits = phone?.filter { it.isDigit() }.orEmpty()
+        val encodedText = Uri.encode(message.orEmpty())
+        val uri = when {
+            digits.isNotBlank() && !message.isNullOrBlank() ->
+                Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=$encodedText")
+            digits.isNotBlank() ->
+                Uri.parse("https://api.whatsapp.com/send?phone=$digits")
+            !message.isNullOrBlank() ->
+                Uri.parse("whatsapp://send?text=$encodedText")
+            else -> Uri.parse("whatsapp://send")
+        }
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp")
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }.onFailure {
+            runCatching {
+                context.packageManager.getLaunchIntentForPackage("com.whatsapp")?.let { fallback ->
+                    fallback.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(fallback)
+                }
+            }
+        }
+    }
+
+    private fun showVoiceDoneAndMaybeSpeak(
+        title: String,
+        subtitle: String,
+        iconKey: String?,
+        spoken: String?
+    ) {
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = it.voiceAssistantState.copy(
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ACTION_DONE,
+                    actionLabel = title,
+                    actionIconKey = iconKey,
+                    statusTitle = title,
+                    statusSubtitle = subtitle
+                )
+            )
+        }
+        if (!spoken.isNullOrBlank()) {
+            maybeSpeakVoiceText(spoken)
+        }
+    }
+
+    private fun showVoiceError(message: String) {
+        _uiState.update {
+            it.copy(
+                voiceAssistantState = it.voiceAssistantState.copy(
+                    phase = com.tessera.launcher.ui.state.VoiceAssistantPhase.ERROR,
+                    errorMessage = message
+                )
+            )
+        }
+    }
+
+    private fun maybeSpeakVoiceText(text: String) {
+        if (!_uiState.value.isVoiceTtsEnabled) return
+        voiceEngine.speak(text, forceEvenIfSilent = false) { speaking ->
+            _uiState.update {
+                it.copy(
+                    voiceAssistantState = it.voiceAssistantState.copy(isSpeaking = speaking)
+                )
+            }
+        }
+    }
+
+    fun speakVoiceReplyNow() {
+        val vs = _uiState.value.voiceAssistantState
+        val text = vs.aiReplyText?.takeIf { it.isNotBlank() }
+            ?: vs.statusSubtitle.takeIf { it.isNotBlank() }
+            ?: vs.actionLabel
+            ?: return
+        voiceEngine.speak(text, forceEvenIfSilent = true) { speaking ->
+            _uiState.update {
+                it.copy(
+                    voiceAssistantState = it.voiceAssistantState.copy(isSpeaking = speaking)
+                )
+            }
+        }
+    }
+
+    fun stopVoiceSpeaking() {
+        voiceEngine.stopSpeaking()
+        _uiState.update {
+            it.copy(voiceAssistantState = it.voiceAssistantState.copy(isSpeaking = false))
         }
     }
 

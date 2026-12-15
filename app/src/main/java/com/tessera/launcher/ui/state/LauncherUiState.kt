@@ -75,6 +75,40 @@ enum class WidgetConfigType {
     VERSE_FOCUS
 }
 
+enum class VoiceAssistantPhase {
+    IDLE,
+    NEEDS_PERMISSION,
+    LISTENING,
+    THINKING,
+    COUNTDOWN,
+    ACTION_DONE,
+    CONTACT_PICKER,
+    AI_REPLY,
+    ERROR
+}
+
+@Immutable
+data class VoiceAssistantState(
+    val isOpen: Boolean = false,
+    val phase: VoiceAssistantPhase = VoiceAssistantPhase.IDLE,
+    val transcript: String = "",
+    val rmsLevel: Float = 0f,
+    val statusTitle: String = "",
+    val statusSubtitle: String = "",
+    val actionLabel: String? = null,
+    val actionIconKey: String? = null,
+    val countdownTotalMs: Int = 2000,
+    val countdownRemainingMs: Int = 2000,
+    val pendingActionToken: Long = 0L,
+    val contactCandidates: List<ContactInfo> = emptyList(),
+    val pendingContactMode: String? = null,
+    val pendingContactMessage: String? = null,
+    val aiReplyText: String? = null,
+    val aiProviderLabel: String? = null,
+    val isSpeaking: Boolean = false,
+    val errorMessage: String? = null
+)
+
 enum class SettingsSubScreen {
     MAIN,
     LICENSE,
@@ -264,7 +298,6 @@ data class LauncherUiState(
     val isDefaultLauncher: Boolean = false,
     val hasMusicPermission: Boolean = false,
     val hasMediaImagesPermission: Boolean = false,
-    val hasAccessibilityService: Boolean = false,
     val hasUsageAccessPermission: Boolean = false,
 
     // Clima & Localização
@@ -402,6 +435,13 @@ data class LauncherUiState(
     val isDriveRestoring: Boolean = false,
     val driveBackupMessage: String? = null,
     val driveBackupError: String? = null,
+    val hasRecordAudioPermission: Boolean = false,
+    val isVoiceAssistantEnabled: Boolean = true,
+    val isVoiceWakeWordEnabled: Boolean = false,
+    val isVoiceTtsEnabled: Boolean = true,
+    val isVoiceOfflineOnly: Boolean = false,
+    val isWakeWordListeningActive: Boolean = false,
+    val voiceAssistantState: VoiceAssistantState = VoiceAssistantState(),
     val matchingSettings: List<com.tessera.launcher.ui.components.SettingIndexItem> = emptyList()
 ) {
     val effectiveThemeMode: String

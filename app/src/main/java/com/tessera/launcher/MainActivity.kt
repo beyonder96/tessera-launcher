@@ -80,6 +80,15 @@ class MainActivity : ComponentActivity() {
         viewModel.updateLocationPermission(isGranted)
     }
 
+    // Launcher de Permissão de Microfone (Assistente de Voz Tessera — Exclusivo Master)
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (::viewModel.isInitialized) {
+            viewModel.onRecordAudioPermissionResult(isGranted, this)
+        }
+    }
+
     // Gerenciador de Widgets Nativos do Android (AppWidgetHost)
     private val APPWIDGET_HOST_ID = 2048
     private val REQUEST_CODE_CONFIGURE = 5001
@@ -337,6 +346,9 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
+                    onRequestRecordAudioPermission = {
+                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
                     appWidgetHost = if (windowSlice.isSafeModeRecoveryOpen) null else appWidgetHost,
                     appWidgetManager = if (windowSlice.isSafeModeRecoveryOpen) null else appWidgetManager,
                     onAddAppWidget = { pickAndAddAppWidget() },
@@ -365,6 +377,13 @@ class MainActivity : ComponentActivity() {
         if (::appWidgetHost.isInitialized && !safeModeGuard) {
             appWidgetHost.startListening()
         }
+    }
+
+    override fun onPause() {
+        if (::viewModel.isInitialized) {
+            viewModel.onLauncherPaused()
+        }
+        super.onPause()
     }
 
     override fun onStop() {

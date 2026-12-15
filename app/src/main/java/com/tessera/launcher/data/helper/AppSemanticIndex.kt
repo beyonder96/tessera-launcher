@@ -26,11 +26,11 @@ class AppSemanticIndex {
         "conversa" to listOf("whatsapp", "telegram", "messenger"),
         "email" to listOf("gmail", "outlook", "mail", "yahoo"),
         "correio" to listOf("gmail", "outlook", "mail", "correios"),
-        "banco" to listOf("nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "bank", "caixa", "bb"),
-        "dinheiro" to listOf("nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "bank", "carteira"),
+        "banco" to listOf("com.nu.production", "nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "bank", "caixa", "bb"),
+        "dinheiro" to listOf("com.nu.production", "nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "bank", "carteira"),
         "pagamento" to listOf("picpay", "mercadopago", "wallet", "pay", "pagseguro", "recargapay"),
-        "pix" to listOf("nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "mercadopago"),
-        "financa" to listOf("nubank", "inter", "wallet", "invest", "organizze", "mobills"),
+        "pix" to listOf("com.nu.production", "nubank", "itau", "bradesco", "santander", "inter", "c6", "picpay", "mercadopago"),
+        "financa" to listOf("com.nu.production", "nubank", "inter", "wallet", "invest", "organizze", "mobills"),
         "investimento" to listOf("nuinvest", "clear", "rico", "xp", "inter", "binance"),
         "comida" to listOf("ifood", "uber.eats", "rappi", "delivery", "aiqfome", "habibs", "mcdonalds"),
         "almoco" to listOf("ifood", "rappi", "delivery"),
@@ -86,7 +86,7 @@ class AppSemanticIndex {
             // Se a query contiver a palavra-chave
             if (normalizedQuery.contains(keyword)) {
                 // Verificar se o app está na lista de pacotes associados a essa palavra-chave
-                if (packages.any { pkg.contains(it) }) {
+                if (packages.any { pkg.contains(it) || lbl.contains(it) }) {
                     score += 5.0
                 }
                 

@@ -131,6 +131,12 @@ class FuzzyAndSettingsSearchTest {
 
         val devVisibleForMaster = SettingsCatalog.search("desenvolvedor diagnostico", includeAi = true)
         assertTrue(devVisibleForMaster.any { it.id == "developer_updates" })
+
+        val voiceHiddenForUser = SettingsCatalog.search("assistente voz tessera", includeAi = false)
+        assertFalse(voiceHiddenForUser.any { it.id == "voice_assistant" })
+
+        val voiceVisibleForMaster = SettingsCatalog.search("assistente voz tessera", includeAi = true)
+        assertTrue(voiceVisibleForMaster.any { it.id == "voice_assistant" })
     }
 
     @Test

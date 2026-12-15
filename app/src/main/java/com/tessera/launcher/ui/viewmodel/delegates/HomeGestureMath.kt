@@ -33,7 +33,8 @@ internal object HomeGestureMath {
             state.notificationGesturePromptAction == null &&
             !state.isNotificationsHubOpen &&
             !state.isPhotoStandByOpen &&
-            !state.isCheckoutModalOpen
+            !state.isCheckoutModalOpen &&
+            !state.voiceAssistantState.isOpen
     }
 
     fun computeDrawerProgress(totalDragY: Float, dragSpanPx: Float): Float {

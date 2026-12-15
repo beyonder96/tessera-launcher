@@ -44,7 +44,7 @@ class TesseraDeviceAdminReceiver : DeviceAdminReceiver() {
                 putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName(context))
                 putExtra(
                     DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Permite bloquear a tela com dois toques no fundo vazio sem precisar do Serviço de Acessibilidade."
+                    "Permite bloquear a tela com dois toques no fundo vazio."
                 )
             }
         }

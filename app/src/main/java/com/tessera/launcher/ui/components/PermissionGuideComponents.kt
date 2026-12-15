@@ -439,7 +439,7 @@ fun RestrictedSettingsAnimatedCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Por segurança, o Android restringe Acessibilidade e Notificações em apps instalados fora da Play Store. Para liberar em 10 segundos:",
+                text = "Por segurança, o Android restringe o Acesso a Notificações em apps instalados fora da Play Store. Para liberar em 10 segundos:",
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = textSecondary
@@ -671,7 +671,7 @@ fun RestrictedSettingsAnimatedCard(
 }
 
 /**
- * Dialog guiado para ajudar o usuário antes de abrir Acessibilidade ou Notificações no Android 13+.
+ * Dialog guiado para ajudar o usuário antes de abrir Acesso a Notificações no Android 13+.
  */
 @Composable
 fun RestrictedSettingsGuideDialog(

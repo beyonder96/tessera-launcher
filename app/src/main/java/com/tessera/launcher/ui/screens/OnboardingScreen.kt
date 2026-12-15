@@ -1478,8 +1478,8 @@ private fun Act4PermissionsAndDefaultSetup(
                 OnboardingPermissionStepRow(
                     icon = Icons.Outlined.Lock,
                     title = "Bloquear Tela (2× Toque)",
-                    why = "Por quê: apaga a tela ao dar dois toques (1 toque via Admin, sem Acessibilidade).",
-                    isGranted = uiState.hasDeviceAdminLock || uiState.hasAccessibilityService,
+                    why = "Por quê: apaga a tela ao dar dois toques (ativação rápida via Admin).",
+                    isGranted = uiState.hasDeviceAdminLock,
                     isLight = isLight,
                     accent = accent,
                     onClick = {

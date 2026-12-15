@@ -95,9 +95,15 @@ class QuickSettingsHelper(private val context: Context) {
             AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
             else -> AudioManager.RINGER_MODE_NORMAL
         }
-        runCatching {
+        setRingerMode(newMode)
+    }
+
+    fun setRingerMode(newMode: Int): Boolean {
+        val am = audioManager ?: return false
+        return runCatching {
             am.ringerMode = newMode
             _ringerMode.value = am.ringerMode
-        }
+            true
+        }.getOrDefault(false)
     }
 }

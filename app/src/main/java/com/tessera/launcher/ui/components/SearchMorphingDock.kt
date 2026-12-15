@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -137,6 +138,8 @@ fun SearchMorphingDock(
     accentColor: Color = Color.White,
     onLongPress: (() -> Unit)? = null,
     isPreviewMode: Boolean = false,
+    showVoiceAssistant: Boolean = false,
+    onVoiceAssistantClick: () -> Unit = {},
     onAiSearchClick: () -> Unit = {},
     onSearchSubmit: (String) -> Unit = {}
 ) {
@@ -738,6 +741,31 @@ fun SearchMorphingDock(
                             }
 
                             if (searchQuery.isEmpty() || isPreviewMode) {
+                                if (showVoiceAssistant && !isPreviewMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    focusManager.clearFocus()
+                                                    onVoiceAssistantClick()
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mic,
+                                            contentDescription = "Assistente de Voz Tessera",
+                                            tint = dockIconTint.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+
                                 if (showAiAssistant && !isPreviewMode) {
                                     Box(
                                         modifier = Modifier

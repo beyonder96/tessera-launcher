@@ -170,6 +170,7 @@ import com.tessera.launcher.ui.components.SmartDockRow
 import com.tessera.launcher.ui.components.WeatherConfigBottomSheet
 import com.tessera.launcher.ui.components.NotificationsHubBottomSheet
 import com.tessera.launcher.ui.components.TesseraCheckoutModal
+import com.tessera.launcher.ui.components.TesseraVoiceAssistantSheet
 import com.tessera.launcher.ui.components.WidgetsPanel
 import com.tessera.launcher.ui.components.TesseraSegmentedControl
 import com.tessera.launcher.ui.state.AppFolder
@@ -200,6 +201,7 @@ fun HomeScreen(
     onRequestCalendarPermission: () -> Unit,
     onRequestContactsPermission: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
+    onRequestRecordAudioPermission: () -> Unit = {},
     appWidgetHost: AppWidgetHost? = null,
     appWidgetManager: AppWidgetManager? = null,
     onAddAppWidget: () -> Unit = {},
@@ -210,6 +212,24 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val wallpaperBitmap by viewModel.wallpaperBitmap.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        uiState.isMasterAccess,
+        uiState.isVoiceAssistantEnabled,
+        uiState.isVoiceWakeWordEnabled,
+        uiState.hasRecordAudioPermission,
+        uiState.voiceAssistantState.isOpen,
+        uiState.isDrawerOpen,
+        uiState.isSettingsOpen,
+        uiState.isFeedOpen,
+        uiState.shouldShowOnboarding,
+        uiState.isPhotoStandByOpen,
+        uiState.isNotificationsHubOpen,
+        uiState.isCheckoutModalOpen,
+        uiState.isWidgetPickerOpen
+    ) {
+        viewModel.syncWakeWordListeningState()
+    }
 
     val isDrawerOrSearchOpen = uiState.isDrawerOpen || uiState.isSearchExpanded || uiState.searchQuery.isNotEmpty()
     val isOtherOpen = uiState.isSettingsOpen || uiState.isFeedOpen
@@ -1662,6 +1682,11 @@ fun HomeScreen(
                             isSearchBarPreviewOpen = true
                         }
                     } else null,
+                    isPreviewMode = false,
+                    showVoiceAssistant = uiState.isMasterAccess && uiState.isVoiceAssistantEnabled,
+                    onVoiceAssistantClick = {
+                        viewModel.openVoiceAssistant(context)
+                    },
                     onAiSearchClick = {
                         if (uiState.isMasterAccess) {
                             if (uiState.searchQuery.isBlank()) viewModel.onSearchQueryChange("@ai ") else viewModel.executeAiSearch()
@@ -2233,7 +2258,8 @@ fun HomeScreen(
                 onPickPhoto = onPickPhoto,
                 onPickWallpaper = onPickWallpaper,
                 onRequestCalendarPermission = onRequestCalendarPermission,
-                onRequestContactsPermission = onRequestContactsPermission
+                onRequestContactsPermission = onRequestContactsPermission,
+                onRequestRecordAudioPermission = onRequestRecordAudioPermission
             )
         }
 
@@ -2511,13 +2537,9 @@ fun HomeScreen(
                 },
                 dismissButton = {
                     TextButton(
-                        onClick = {
-                            viewModel.dismissLockGestureSetupDialog()
-                            viewModel.openSettings()
-                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.PERMISSIONS)
-                        }
+                        onClick = { viewModel.dismissLockGestureSetupDialog() }
                     ) {
-                        Text("Acessibilidade (Opcional)")
+                        Text("Agora não")
                     }
                 }
             )
@@ -2530,7 +2552,7 @@ fun HomeScreen(
                 title = { Text("Ação de Sistema Opcional") },
                 text = {
                     Text(
-                        "No Android 12+, abrir \"$actionLabel\" por gesto exige Acessibilidade opcional. Você pode trocar este gesto para o Hub interno/Busca (sem permissões) ou habilitar Acessibilidade."
+                        "Neste aparelho, o Android não permite abrir \"$actionLabel\" por gesto sem serviço de acessibilidade (removido para manter compatibilidade total com apps de banco). Troque este gesto para o Hub de Notificações ou Busca."
                     )
                 },
                 confirmButton = {
@@ -2546,15 +2568,37 @@ fun HomeScreen(
                 },
                 dismissButton = {
                     TextButton(
-                        onClick = {
-                            viewModel.dismissNotificationGesturePrompt()
-                            viewModel.openSettings()
-                            viewModel.navigateToSettingsSubScreen(SettingsSubScreen.PERMISSIONS)
-                        }
+                        onClick = { viewModel.dismissNotificationGesturePrompt() }
                     ) {
-                        Text("Ver Permissões")
+                        Text("Entendi")
                     }
                 }
+            )
+        }
+
+        // Assistente de Voz Tessera (Exclusivo Master)
+        if (uiState.isMasterAccess) {
+            TesseraVoiceAssistantSheet(
+                state = uiState.voiceAssistantState,
+                isTtsEnabled = uiState.isVoiceTtsEnabled,
+                isWakeWordEnabled = uiState.isVoiceWakeWordEnabled,
+                hasAudioPermission = uiState.hasRecordAudioPermission,
+                isLightMode = uiState.isLightMode,
+                isAmoledMode = uiState.isAmoledMode,
+                accentColor = uiState.activeAccentColor,
+                onDismiss = { viewModel.closeVoiceAssistant() },
+                onRequestMicPermission = {
+                    viewModel.prepareAudioPermissionForAssistant()
+                    onRequestRecordAudioPermission()
+                },
+                onRetryListen = { viewModel.retryVoiceListening(context) },
+                onSubmitTextCommand = { viewModel.submitVoiceTextCommand(it, context) },
+                onCancelCountdown = { viewModel.cancelVoiceCountdown() },
+                onConfirmCountdownNow = { viewModel.confirmVoiceCountdownNow(context) },
+                onSelectContact = { viewModel.selectVoiceContact(it, context) },
+                onToggleTts = { viewModel.toggleVoiceTts() },
+                onSpeakReplyNow = { viewModel.speakVoiceReplyNow() },
+                onStopSpeaking = { viewModel.stopVoiceSpeaking() }
             )
         }
 

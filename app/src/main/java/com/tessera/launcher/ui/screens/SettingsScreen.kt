@@ -143,6 +143,7 @@ fun SettingsScreen(
     onPickWallpaper: () -> Unit = {},
     onRequestCalendarPermission: () -> Unit,
     onRequestContactsPermission: () -> Unit = {},
+    onRequestRecordAudioPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -158,6 +159,7 @@ fun SettingsScreen(
                     viewModel.navigateToSettingsSubScreen(SettingsSubScreen.WIDGETS_CENTER)
                 },
                 onRequestContactsPermission = onRequestContactsPermission,
+                onRequestRecordAudioPermission = onRequestRecordAudioPermission,
                 modifier = modifier
             )
             return
