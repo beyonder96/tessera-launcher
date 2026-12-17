@@ -159,7 +159,7 @@ fun HomeClockPreviewOverlay(
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
-                    contentPadding = PaddingValues(horizontal = 36.dp),
+                    contentPadding = PaddingValues(horizontal = 30.dp),
                     pageSpacing = 14.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -184,7 +184,7 @@ fun HomeClockPreviewOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(300.dp)
+                                .height(280.dp)
                                 .clip(RoundedCornerShape(28.dp))
                                 .background(cardSurface)
                                 .border(

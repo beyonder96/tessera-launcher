@@ -1322,12 +1322,13 @@ private fun ClockPreviewCard(
         else -> Color(0x14FFFFFF)
     }
     val previewScale = when (option.key) {
-        HomeClockCatalog.MONOLITH -> 0.36f
-        HomeClockCatalog.OUTLINE_GIANT -> 0.42f
-        HomeClockCatalog.DAY_ARC, HomeClockCatalog.ANALOG_HALO -> 0.48f
-        HomeClockCatalog.FLIP, HomeClockCatalog.WORD_CLOCK -> 0.46f
-        HomeClockCatalog.NOTHING_DOT -> 0.48f
-        else -> 0.56f
+        HomeClockCatalog.MONOLITH -> 0.52f
+        HomeClockCatalog.OUTLINE_GIANT -> 0.48f
+        HomeClockCatalog.DAY_ARC, HomeClockCatalog.ANALOG_HALO -> 0.52f
+        HomeClockCatalog.FLIP -> 0.50f
+        HomeClockCatalog.WORD_CLOCK -> 0.52f
+        HomeClockCatalog.NOTHING_DOT -> 0.54f
+        else -> 0.58f
     }
 
     Column(
@@ -1346,7 +1347,7 @@ private fun ClockPreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(96.dp)
+                .height(104.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(previewBg),
             contentAlignment = Alignment.Center

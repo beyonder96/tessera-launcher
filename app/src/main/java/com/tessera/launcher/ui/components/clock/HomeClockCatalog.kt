@@ -137,3 +137,43 @@ object WordClock {
         }
     }
 }
+
+@Immutable
+data class ClockTimeParts(
+    val hour24: Int,
+    val minute: Int,
+    val hourText: String,
+    val minuteText: String,
+    val formatted24: String
+)
+
+object HomeClockTimeParser {
+    private val TIME_REGEX = Regex("""(\d{1,2})\s*:\s*(\d{1,2})""")
+
+    fun parse(
+        formattedTime: String,
+        fallbackHour24: Int,
+        fallbackMinute: Int
+    ): ClockTimeParts {
+        val match = TIME_REGEX.find(formattedTime)
+        val rawHour = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val rawMinute = match?.groupValues?.getOrNull(2)?.toIntOrNull()
+
+        val validHour = rawHour?.takeIf { it in 0..23 }
+        val validMinute = rawMinute?.takeIf { it in 0..59 }
+
+        val h = validHour ?: ((fallbackHour24 % 24) + 24) % 24
+        val m = validMinute ?: ((fallbackMinute % 60) + 60) % 60
+
+        val hText = h.toString().padStart(2, '0')
+        val mText = m.toString().padStart(2, '0')
+        return ClockTimeParts(
+            hour24 = h,
+            minute = m,
+            hourText = hText,
+            minuteText = mText,
+            formatted24 = "$hText:$mText"
+        )
+    }
+}
+

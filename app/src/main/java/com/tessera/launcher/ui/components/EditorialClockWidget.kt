@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -45,6 +46,7 @@ import com.tessera.launcher.ui.components.clock.ClockPalette
 import com.tessera.launcher.ui.components.clock.DayArcClock
 import com.tessera.launcher.ui.components.clock.FlipClock
 import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.clock.HomeClockTimeParser
 import com.tessera.launcher.ui.components.clock.MonolithClock
 import com.tessera.launcher.ui.components.clock.OutlineGiantClock
 import com.tessera.launcher.ui.components.clock.WordClockFace
@@ -156,6 +158,24 @@ private val DIGIT_MATRICES = mapOf(
         " ",
         "1",
         " "
+    ),
+    '-' to arrayOf(
+        "     ",
+        "     ",
+        "     ",
+        "11111",
+        "     ",
+        "     ",
+        "     "
+    ),
+    ' ' to arrayOf(
+        "   ",
+        "   ",
+        "   ",
+        "   ",
+        "   ",
+        "   ",
+        "   "
     )
 )
 
@@ -168,7 +188,7 @@ fun NothingDotMatrixClock(
     dotSize: Dp = 4.dp,
     dotSpacing: Dp = 2.dp
 ) {
-    val inactiveDotColor = if (isLightMode) Color(0x181C1917) else Color(0x22FFFFFF)
+    val inactiveDotColor = if (isLightMode) Color(0x161C1917) else Color(0x1EFFFFFF)
     val activeDotColor = if (isLightMode) Color(0xFF1C1917) else Color.White
 
     Row(
@@ -197,7 +217,6 @@ fun NothingDotMatrixClock(
                             val x = c * (dotPx + spacingPx) + radiusPx
                             val y = r * (dotPx + spacingPx) + radiusPx
 
-                            // Opcional: dois-pontos ou detalhe especial pode carregar o tom accent
                             val color = when {
                                 isActive && char == ':' -> accentColor
                                 isActive -> activeDotColor
@@ -206,7 +225,7 @@ fun NothingDotMatrixClock(
 
                             drawCircle(
                                 color = color,
-                                radius = radiusPx * 0.85f,
+                                radius = radiusPx * 0.88f,
                                 center = Offset(x, y)
                             )
                         }
@@ -214,7 +233,7 @@ fun NothingDotMatrixClock(
                 }
 
                 if (charIndex < timeString.length - 1) {
-                    Spacer(modifier = Modifier.width(if (char == ':' || timeString[charIndex + 1] == ':') 5.dp else 10.dp))
+                    Spacer(modifier = Modifier.width(if (char == ':' || timeString[charIndex + 1] == ':') 5.dp else 9.dp))
                 }
             }
         }
@@ -304,17 +323,33 @@ fun ClockFace(
 
     val primaryTextColor = if (isLightMode) Color(0xFF1C1917) else TextPrimary
     val secondaryTextColor = if (isLightMode) Color(0xFF57534E) else TextSecondary
-    val visibleAccent = if (accentColor != Color.White && accentColor != Color(0xFF111827) && accentColor != Color(0xFF334155) && accentColor != Color(0xFF1C1917)) accentColor else secondaryTextColor
+    val isCustomAccent = accentColor != Color.White &&
+        accentColor != Color(0xFF111827) &&
+        accentColor != Color(0xFF334155) &&
+        accentColor != Color(0xFF1C1917)
+    val proAccentColor = if (isCustomAccent) accentColor else primaryTextColor
 
-    // Hora real (24h) para relógios analógico / por extenso / arco; recalcula a cada minuto via formattedTime
-    val now = remember(formattedTime) { Calendar.getInstance() }
-    val hour24 = now.get(Calendar.HOUR_OF_DAY)
-    val minuteNow = now.get(Calendar.MINUTE)
-    val timeText = formattedTime.ifBlank { "12:00" }
-    val hourText = timeText.substringBefore(":").trim()
-    val minuteText = timeText.substringAfter(":", "00").take(2)
-    val palette = remember(primaryTextColor, secondaryTextColor, visibleAccent, isLightMode) {
-        ClockPalette(primaryTextColor, secondaryTextColor, visibleAccent, isLightMode)
+    val timeParts = remember(formattedTime) {
+        val now = Calendar.getInstance()
+        HomeClockTimeParser.parse(
+            formattedTime = formattedTime,
+            fallbackHour24 = now.get(Calendar.HOUR_OF_DAY),
+            fallbackMinute = now.get(Calendar.MINUTE)
+        )
+    }
+    val hour24 = timeParts.hour24
+    val minuteNow = timeParts.minute
+    val timeText = timeParts.formatted24
+    val hourText = timeParts.hourText
+    val minuteText = timeParts.minuteText
+    val palette = remember(primaryTextColor, secondaryTextColor, proAccentColor, isCustomAccent, isLightMode) {
+        ClockPalette(
+            primary = primaryTextColor,
+            secondary = secondaryTextColor,
+            accent = proAccentColor,
+            isCustomAccent = isCustomAccent,
+            isLight = isLightMode
+        )
     }
 
     Box(
@@ -477,35 +512,44 @@ fun ClockFace(
             }
 
             "NOTHING_DOT" -> {
+                val dotAccent = if (isCustomAccent) accentColor else Color(0xFFFF3B30)
+                val pillBg = if (isLightMode) Color(0x101C1917) else Color(0x14FFFFFF)
+                val pillBorder = if (isLightMode) Color(0x1E1C1917) else Color(0x22FFFFFF)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     NothingDotMatrixClock(
-                        timeString = formattedTime.ifBlank { "12:00" },
-                        accentColor = accentColor,
+                        timeString = timeText,
+                        accentColor = dotAccent,
                         isLightMode = isLightMode,
                         dotSize = 5.dp,
-                        dotSpacing = 3.dp
+                        dotSpacing = 2.6.dp
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .border(0.75.dp, pillBorder, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(accentColor)
+                                .clip(CircleShape)
+                                .background(dotAccent)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(7.dp))
                         Text(
                             text = dateFormatted.uppercase(Locale.getDefault()),
                             style = androidx.compose.ui.text.TextStyle(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 2.sp
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.6.sp
                             ),
                             color = secondaryTextColor
                         )
@@ -514,7 +558,7 @@ fun ClockFace(
             }
 
             HomeClockCatalog.ANALOG_HALO -> AnalogHaloClock(hour24, minuteNow, dateFormatted, palette)
-            HomeClockCatalog.WORD_CLOCK -> WordClockFace(hour24, minuteNow, dateFormatted, palette)
+            HomeClockCatalog.WORD_CLOCK -> WordClockFace(hour24, minuteNow, timeText, dateFormatted, palette)
             HomeClockCatalog.MONOLITH -> MonolithClock(hourText, minuteText, dateFormatted, palette)
             HomeClockCatalog.DAY_ARC -> DayArcClock(hour24, minuteNow, timeText, dateFormatted, palette)
             HomeClockCatalog.FLIP -> FlipClock(hourText, minuteText, dateFormatted, palette)

@@ -61,7 +61,14 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.4.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.4.0)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.4.1](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.4.1)
+
+### 🆕 Novidades na v4.4.1
+- 🕰️ **Redesign Completo dos Relógios PRO da Home:**
+  - **Monolith**, **Outline**, **Flip**, **Arco do Dia**, **Analog Halo**, **Palavras** e **Nothing Dot-Matrix** redesenhados com proporções compactas, autoajuste responsivo sem quebras, leitura em dupla camada e fallback seguro de horário.
+  - Ajuste de posicionamento na Tela Inicial para harmonizar relógios PRO mais altos com a moldura de fotos.
+- 🔍 **Redesign das Barras de Pesquisa PRO:**
+  - **Linha Minimal**, **Vidro Flutuante**, **Dot Matrix**, **Editorial Mono** e **Neon Edge** atualizadas com geometrias próprias, contraste corrigido no modo claro/monocromático, textura de pontos reais, lente óptica e halo luminoso.
 
 ### 🆕 Novidades na v4.4.0
 - 🏦 **Compatibilidade Total com Apps de Banco:**

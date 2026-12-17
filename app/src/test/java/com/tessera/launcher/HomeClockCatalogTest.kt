@@ -1,6 +1,7 @@
 package com.tessera.launcher
 
 import com.tessera.launcher.ui.components.clock.HomeClockCatalog
+import com.tessera.launcher.ui.components.clock.HomeClockTimeParser
 import com.tessera.launcher.ui.components.clock.WordClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,5 +77,22 @@ class HomeClockCatalogTest {
         assertEquals(listOf("cinco para", "a meia-noite"), WordClock.toWords(23, 55).lines)
         assertEquals(listOf("nove", "e cinco"), WordClock.toWords(9, 7).lines)
         assertEquals(listOf("dez", "em ponto"), WordClock.toWords(9, 58).lines)
+    }
+
+    @Test
+    fun `time parser pads single digits and falls back cleanly on placeholder strings`() {
+        val singleDigit = HomeClockTimeParser.parse("9:5", fallbackHour24 = 12, fallbackMinute = 0)
+        assertEquals(9, singleDigit.hour24)
+        assertEquals(5, singleDigit.minute)
+        assertEquals("09", singleDigit.hourText)
+        assertEquals("05", singleDigit.minuteText)
+        assertEquals("09:05", singleDigit.formatted24)
+
+        val placeholder = HomeClockTimeParser.parse("--:--", fallbackHour24 = 21, fallbackMinute = 7)
+        assertEquals(21, placeholder.hour24)
+        assertEquals(7, placeholder.minute)
+        assertEquals("21", placeholder.hourText)
+        assertEquals("07", placeholder.minuteText)
+        assertEquals("21:07", placeholder.formatted24)
     }
 }

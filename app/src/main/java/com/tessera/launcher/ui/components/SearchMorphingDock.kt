@@ -100,6 +100,8 @@ import com.tessera.launcher.ui.theme.DarkSurfaceBorderHover
 import com.tessera.launcher.ui.theme.LightCardBackground
 import com.tessera.launcher.ui.theme.LightCardBorder
 import com.tessera.launcher.ui.theme.appleLiquidGlassBorderBrush
+import com.tessera.launcher.ui.theme.appleLiquidGlassLensBorderBrush
+import com.tessera.launcher.ui.theme.appleLiquidGlassLensBrush
 import com.tessera.launcher.ui.theme.appleLiquidGlassSheenBrush
 import com.tessera.launcher.ui.theme.appleLiquidGlassSurfaceBrush
 import com.tessera.launcher.ui.theme.lightLiquidGlassBorderBrush
@@ -161,7 +163,8 @@ fun SearchMorphingDock(
         accentColor != Color(0xFF111827) &&
         accentColor != Color(0xFF334155) &&
         accentColor != Color(0xFF1C1917)
-    val resolvedAccent = if (hasCustomAccent) accentColor else if (isLightMode) Color(0xFF4F46E5) else Color(0xFFA5B4FC)
+    val resolvedAccent = if (hasCustomAccent) accentColor else if (isLightMode) Color(0xFF1C1917) else Color.White
+    val nothingLedColor = if (hasCustomAccent) accentColor else Color(0xFFFF3B30)
 
     var textFieldValue by remember {
         mutableStateOf(
@@ -183,12 +186,12 @@ fun SearchMorphingDock(
 
     val dockShape = when (normalizedStyle) {
         SearchBarStyleCatalog.ROUNDED,
-        SearchBarStyleCatalog.SPLIT_ROUNDED,
-        SearchBarStyleCatalog.NOTHING_DOT -> RoundedCornerShape(16.dp)
+        SearchBarStyleCatalog.SPLIT_ROUNDED -> RoundedCornerShape(16.dp)
+        SearchBarStyleCatalog.NOTHING_DOT -> RoundedCornerShape(18.dp)
         SearchBarStyleCatalog.SQUARE,
-        SearchBarStyleCatalog.SPLIT_SQUARE,
-        SearchBarStyleCatalog.EDITORIAL_MONO -> RoundedCornerShape(4.dp)
-        SearchBarStyleCatalog.MINIMAL_LINE -> RoundedCornerShape(0.dp)
+        SearchBarStyleCatalog.SPLIT_SQUARE -> RoundedCornerShape(4.dp)
+        SearchBarStyleCatalog.EDITORIAL_MONO -> RoundedCornerShape(10.dp)
+        SearchBarStyleCatalog.MINIMAL_LINE -> RoundedCornerShape(14.dp)
         else -> Tessera.shapes.pill
     }
     val buttonShape = when (normalizedStyle) {
@@ -198,8 +201,9 @@ fun SearchMorphingDock(
     }
 
     val opacityFraction = (searchBarOpacity.coerceIn(0, 100) / 100f)
-    val shouldUseLiquidGlass = (isLiquidGlass || opacityFraction < 0.98f || isFloatingGlass) &&
-        !isMinimalLine && !isEditorialMono && !isNothingDot
+    val hasOpaqueEditorialSurface = isEditorialMono || isNothingDot
+    val shouldUseLiquidGlass = (isLiquidGlass || opacityFraction < 0.98f || isFloatingGlass || isAccentGlow) &&
+        !isMinimalLine && !hasOpaqueEditorialSurface
 
     // Borda moderna com gradiente sutil de luz física especular
     val modernSpecularBorder = remember(isLightMode, opacityFraction) {
@@ -221,7 +225,7 @@ fun SearchMorphingDock(
     }
 
     val dockBorder: BorderStroke? = when {
-        isMinimalLine || isNothingDot -> null
+        isMinimalLine -> null
         effectiveGeminiGlow && isExpanded -> {
             val infiniteTransition = rememberInfiniteTransition(label = "phone_ai_glow")
             val aiGlowAngle by infiniteTransition.animateFloat(
@@ -247,22 +251,26 @@ fun SearchMorphingDock(
             BorderStroke(0.8.dp, aiBorderBrush)
         }
         isAccentGlow -> BorderStroke(
-            1.2.dp,
+            1.4.dp,
             Brush.horizontalGradient(
                 listOf(
-                    resolvedAccent.copy(alpha = 0.45f),
-                    resolvedAccent,
-                    resolvedAccent.copy(alpha = 0.45f)
+                    resolvedAccent.copy(alpha = 0.35f),
+                    resolvedAccent.copy(alpha = 0.95f),
+                    resolvedAccent.copy(alpha = 0.35f)
                 )
             )
         )
-        isEditorialMono -> BorderStroke(
+        isNothingDot -> BorderStroke(
             1.dp,
-            if (isLightMode) Color(0x331C1917) else Color(0x38FFFFFF)
+            if (isLightMode) Color(0x281C1917) else Color(0x2AFFFFFF)
+        )
+        isEditorialMono -> BorderStroke(
+            1.15.dp,
+            if (isLightMode) Color(0x361C1917) else Color(0x3CFFFFFF)
         )
         isFloatingGlass -> BorderStroke(
-            1.dp,
-            appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = (opacityFraction * 1.15f).coerceAtMost(1f))
+            1.1.dp,
+            appleLiquidGlassBorderBrush(isLightMode = isLightMode, alphaFactor = (opacityFraction * 1.15f).coerceIn(0.45f, 1f))
         )
         shouldUseLiquidGlass -> BorderStroke(
             0.75.dp,
@@ -272,18 +280,55 @@ fun SearchMorphingDock(
     }
 
     val dockBgModifier = when {
-        isMinimalLine -> Modifier.background(Color.Transparent)
+        isMinimalLine -> Modifier.background(
+            Brush.verticalGradient(
+                if (isLightMode) {
+                    listOf(
+                        Color(0xFFFFFFFF).copy(alpha = (0.48f * opacityFraction).coerceAtLeast(0.32f)),
+                        Color(0xFFF5F2E8).copy(alpha = (0.68f * opacityFraction).coerceAtLeast(0.46f))
+                    )
+                } else {
+                    listOf(
+                        Color(0xFF1A1A22).copy(alpha = (0.34f * opacityFraction).coerceAtLeast(0.24f)),
+                        Color(0xFF0C0C11).copy(alpha = (0.58f * opacityFraction).coerceAtLeast(0.42f))
+                    )
+                }
+            )
+        )
         isEditorialMono -> Modifier.background(
-            if (isLightMode) Color(0xFFFDFBF5) else Color(0xFF0E0E13)
+            if (isLightMode) {
+                Color(0xFFFAF7EE).copy(alpha = opacityFraction.coerceAtLeast(0.84f))
+            } else {
+                Color(0xFF0B0B0F).copy(alpha = opacityFraction.coerceAtLeast(0.84f))
+            }
         )
         isNothingDot -> Modifier.background(
-            if (isLightMode) Color(0xE8F3F0E6) else Color(0xDF0D0D11)
+            if (isLightMode) {
+                Color(0xFFF2EFE5).copy(alpha = opacityFraction.coerceAtLeast(0.82f))
+            } else {
+                Color(0xFF0F0F14).copy(alpha = opacityFraction.coerceAtLeast(0.82f))
+            }
+        )
+        isAccentGlow -> Modifier.background(
+            Brush.verticalGradient(
+                if (isLightMode) {
+                    listOf(
+                        Color(0xFFF9F8F4).copy(alpha = (0.90f * opacityFraction).coerceAtLeast(0.55f)),
+                        resolvedAccent.copy(alpha = 0.08f)
+                    )
+                } else {
+                    listOf(
+                        Color(0xFF181820).copy(alpha = (0.86f * opacityFraction).coerceAtLeast(0.55f)),
+                        Color(0xFF0C0C11).copy(alpha = (0.92f * opacityFraction).coerceAtLeast(0.60f))
+                    )
+                }
+            )
         )
         shouldUseLiquidGlass -> Modifier.background(
             appleLiquidGlassSurfaceBrush(
                 isLightMode = isLightMode,
                 isAmoledMode = isAmoledMode,
-                alphaFactor = if (isFloatingGlass) (opacityFraction * 0.85f).coerceAtLeast(0.4f) else opacityFraction
+                alphaFactor = if (isFloatingGlass) (opacityFraction * 0.90f).coerceAtLeast(0.48f) else opacityFraction
             )
         )
         isAmoledMode -> Modifier.background(
@@ -299,43 +344,46 @@ fun SearchMorphingDock(
 
     val shadowElevation = when {
         isMinimalLine -> 0.dp
-        isFloatingGlass -> 14.dp * opacityFraction
+        isFloatingGlass -> (16.dp * opacityFraction).coerceAtLeast(6.dp)
+        isAccentGlow -> (12.dp * opacityFraction).coerceAtLeast(4.dp)
         else -> 10.dp * opacityFraction
     }
     val shadowAmbientColor = when {
         isMinimalLine -> Color.Transparent
-        isAccentGlow -> resolvedAccent.copy(alpha = 0.25f)
+        isAccentGlow -> resolvedAccent.copy(alpha = 0.30f)
         isLightMode -> Color(0x14000000)
         else -> Color.Black.copy(alpha = 0.25f * opacityFraction)
     }
     val shadowSpotColor = when {
-        isMinimalLine || opacityFraction < 0.95f -> Color.Transparent
-        isAccentGlow -> resolvedAccent.copy(alpha = 0.35f)
+        isMinimalLine -> Color.Transparent
+        isAccentGlow -> resolvedAccent.copy(alpha = 0.42f)
+        opacityFraction < 0.95f -> Color.Transparent
         isLightMode -> Color(0x22000000)
         else -> Color.Black.copy(alpha = 0.45f)
     }
 
+    val useWhiteTextOnLowOpacityLight = isLightMode && opacityFraction < 0.35f && !hasOpaqueEditorialSurface && !isMinimalLine
     val dockTextPrimary = if (isLightMode) {
-        if (opacityFraction < 0.35f && !isMinimalLine) Color.White else LightTextPrimary
+        if (useWhiteTextOnLowOpacityLight) Color.White else LightTextPrimary
     } else {
         TextPrimary
     }
     val dockPlaceholderColor = if (isLightMode) {
-        if (opacityFraction < 0.35f && !isMinimalLine) Color(0xCCFFFFFF) else Color(0xFF6B7280)
+        if (useWhiteTextOnLowOpacityLight) Color(0xCCFFFFFF) else Color(0xFF6B7280)
     } else {
-        Color(0xFF70707C)
+        Color(0xFF7A7A86)
     }
     val dockIconTint = when {
-        isAccentGlow -> resolvedAccent
-        isLightMode -> if (opacityFraction < 0.35f && !isMinimalLine) Color.White else Color(0xFF374151)
-        else -> Color(0xFF82828E)
+        isAccentGlow && hasCustomAccent -> resolvedAccent
+        isLightMode -> if (useWhiteTextOnLowOpacityLight) Color.White else Color(0xFF292524)
+        else -> Color(0xFFA1A1AA)
     }
     val dockGearTint = when {
-        isAccentGlow -> resolvedAccent.copy(alpha = 0.9f)
-        isLightMode -> if (opacityFraction < 0.35f && !isMinimalLine) Color.White else Color(0xFF374151)
-        else -> Color(0xFFA0A0AA)
+        isAccentGlow && hasCustomAccent -> resolvedAccent.copy(alpha = 0.92f)
+        isLightMode -> if (useWhiteTextOnLowOpacityLight) Color.White else Color(0xFF44403C)
+        else -> Color(0xFFA1A1AA)
     }
-    val dockCursorBrush = SolidColor(if (isLightMode && opacityFraction >= 0.35f) Color.Black else Color.White)
+    val dockCursorBrush = SolidColor(if (isLightMode && !useWhiteTextOnLowOpacityLight) Color.Black else Color.White)
     val dockFontFamily = if (isNothingDot || isEditorialMono) FontFamily.Monospace else FontFamily.SansSerif
 
     val greeting = remember {
@@ -441,20 +489,27 @@ fun SearchMorphingDock(
                     if (isSplit) Modifier.weight(1f) else Modifier.fillMaxWidth()
                 } else Modifier
             ) {
-                // Aura de Blur Óptico Fosco (Backing Frosted Glass Blur)
-                if (!isMinimalLine && !isPreviewMode) {
+                // Aura de Blur Óptico Fosco / Halo Luminoso
+                if (!isMinimalLine && (!isPreviewMode || isAccentGlow)) {
                     Box(
                         modifier = Modifier
-                            .width(animatedWidth + 8.dp)
-                            .height(58.dp)
+                            .then(
+                                if (isPreviewMode) Modifier.fillMaxWidth().height(54.dp)
+                                else Modifier.width(animatedWidth + 10.dp).height(60.dp)
+                            )
                             .graphicsLayer {
                                 scaleX = dockScale
                                 scaleY = dockScale
                             }
-                            .blur(radius = 16.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            .blur(
+                                radius = if (isAccentGlow) 18.dp else 16.dp,
+                                edgeTreatment = BlurredEdgeTreatment.Unbounded
+                            )
                             .background(
                                 color = when {
-                                    isAccentGlow -> resolvedAccent.copy(alpha = 0.22f * opacityFraction)
+                                    isAccentGlow -> resolvedAccent.copy(
+                                        alpha = (if (hasCustomAccent) 0.34f else 0.20f) * opacityFraction.coerceAtLeast(0.6f)
+                                    )
                                     isLightMode -> Color.White.copy(alpha = 0.50f * opacityFraction)
                                     else -> Color.Black.copy(alpha = 0.75f * opacityFraction)
                                 },
@@ -485,27 +540,74 @@ fun SearchMorphingDock(
                         .then(dockBgModifier)
                         .then(if (dockBorder != null) Modifier.border(dockBorder, dockShape) else Modifier)
                         .drawBehind {
-                            if (isMinimalLine) {
-                                val lineY = size.height - 1.dp.toPx()
-                                drawLine(
-                                    color = if (hasCustomAccent) resolvedAccent.copy(alpha = 0.85f)
-                                    else dockTextPrimary.copy(alpha = 0.35f),
-                                    start = Offset(4.dp.toPx(), lineY),
-                                    end = Offset(size.width - 4.dp.toPx(), lineY),
-                                    strokeWidth = 1.5.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                            } else if (isNothingDot) {
-                                val strokePx = 1.2.dp.toPx()
-                                val radiusPx = 16.dp.toPx()
-                                drawRoundRect(
-                                    color = if (isLightMode) Color(0x551C1917) else Color(0x55FFFFFF),
-                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                    style = Stroke(
-                                        width = strokePx,
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+                            when {
+                                isMinimalLine -> {
+                                    val lineY = size.height - 1.5.dp.toPx()
+                                    val insetX = 10.dp.toPx()
+                                    val lineColor = if (hasCustomAccent) resolvedAccent else dockTextPrimary
+                                    drawLine(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(
+                                                lineColor.copy(alpha = 0.15f),
+                                                lineColor.copy(alpha = if (hasCustomAccent) 0.95f else 0.78f),
+                                                lineColor.copy(alpha = 0.15f)
+                                            )
+                                        ),
+                                        start = Offset(insetX, lineY),
+                                        end = Offset(size.width - insetX, lineY),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round
                                     )
-                                )
+                                }
+                                isNothingDot -> {
+                                    val pitch = 7.dp.toPx()
+                                    val radius = 0.95.dp.toPx()
+                                    val dotColor = if (isLightMode) Color(0x161C1917) else Color(0x16FFFFFF)
+                                    var y = pitch * 0.65f
+                                    while (y < size.height - pitch * 0.4f) {
+                                        var x = pitch * 0.75f
+                                        while (x < size.width - pitch * 0.4f) {
+                                            drawCircle(
+                                                color = dotColor,
+                                                radius = radius,
+                                                center = Offset(x, y)
+                                            )
+                                            x += pitch
+                                        }
+                                        y += pitch
+                                    }
+                                }
+                                isFloatingGlass -> {
+                                    val insetPx = 2.5.dp.toPx()
+                                    val innerCorner = (size.height - insetPx * 2f) / 2f
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = if (isLightMode) 0.55f else 0.16f),
+                                        topLeft = Offset(insetPx, insetPx),
+                                        size = androidx.compose.ui.geometry.Size(
+                                            width = (size.width - insetPx * 2f).coerceAtLeast(0f),
+                                            height = (size.height - insetPx * 2f).coerceAtLeast(0f)
+                                        ),
+                                        cornerRadius = CornerRadius(innerCorner, innerCorner),
+                                        style = Stroke(width = 0.65.dp.toPx())
+                                    )
+                                }
+                                isEditorialMono -> {
+                                    val pad = 4.5.dp.toPx()
+                                    val tick = 5.5.dp.toPx()
+                                    val tickColor = if (hasCustomAccent) {
+                                        resolvedAccent.copy(alpha = 0.75f)
+                                    } else if (isLightMode) {
+                                        Color(0x661C1917)
+                                    } else {
+                                        Color(0x66FFFFFF)
+                                    }
+                                    val stroke = 1.dp.toPx()
+                                    // Top-left & bottom-right micro-marcas editoriais
+                                    drawLine(tickColor, Offset(pad, pad), Offset(pad + tick, pad), stroke)
+                                    drawLine(tickColor, Offset(pad, pad), Offset(pad, pad + tick), stroke)
+                                    drawLine(tickColor, Offset(size.width - pad, size.height - pad), Offset(size.width - pad - tick, size.height - pad), stroke)
+                                    drawLine(tickColor, Offset(size.width - pad, size.height - pad), Offset(size.width - pad, size.height - pad - tick), stroke)
+                                }
                             }
                         }
                         .then(
@@ -562,7 +664,7 @@ fun SearchMorphingDock(
                         )
                     }
 
-                    // 1. Modo Lupa Inativa
+                    // 1. Modo Lupa Inativa (Estado Recolhido na Home)
                     if (expandProgress < 0.25f && !isPreviewMode) {
                         val lensInteraction = remember { MutableInteractionSource() }
                         val isLensPressed by lensInteraction.collectIsPressedAsState()
@@ -582,10 +684,41 @@ fun SearchMorphingDock(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            ModernSearchIcon(
-                                tint = if (isAccentGlow) resolvedAccent else if (isLightMode) dockTextPrimary else Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (isFloatingGlass) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(appleLiquidGlassLensBrush(isLightMode = isLightMode))
+                                        .border(0.8.dp, appleLiquidGlassLensBorderBrush(isLightMode = isLightMode), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ModernSearchIcon(
+                                        tint = if (isLightMode) dockTextPrimary else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                ModernSearchIcon(
+                                    tint = when {
+                                        isAccentGlow -> resolvedAccent
+                                        isLightMode -> dockTextPrimary
+                                        else -> Color.White
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            if (isNothingDot) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 10.dp, end = 10.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(nothingLedColor)
+                                )
+                            }
                         }
                     }
 
@@ -595,45 +728,100 @@ fun SearchMorphingDock(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = if (isMinimalLine) 6.dp else 16.dp)
+                            .padding(
+                                horizontal = when {
+                                    isMinimalLine -> 12.dp
+                                    isFloatingGlass -> 10.dp
+                                    else -> 16.dp
+                                }
+                            )
                             .graphicsLayer {
                                 alpha = if (isPreviewMode) 1f else ((expandProgress - 0.05f) / 0.95f).coerceIn(0f, 1f)
                             }
                     ) {
                         if (isNothingDot) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(resolvedAccent)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.5.dp)
+                                        .clip(CircleShape)
+                                        .background(nothingLedColor)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.5.dp)
+                                        .clip(CircleShape)
+                                        .background(nothingLedColor.copy(alpha = 0.35f))
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
                         }
 
-                        // Lupa Moderna sem cápsula interior
-                        ModernSearchIcon(
-                            tint = when {
-                                isAccentGlow -> resolvedAccent
-                                shouldUseLiquidGlass -> if (isLightMode) dockTextPrimary else Color.White.copy(alpha = 0.92f)
-                                else -> dockIconTint
-                            },
-                            modifier = Modifier
-                                .size(if (isPreviewMode) 18.dp else 20.dp)
-                                .then(
-                                    if (!isPreviewMode) {
-                                        Modifier.clickable(
-                                            interactionSource = dockInteractionSource,
-                                            indication = null,
-                                            onClick = {
-                                                focusRequester.requestFocus()
-                                                onExpandClick()
-                                            }
-                                        )
-                                    } else Modifier
+                        if (isFloatingGlass) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isPreviewMode) 30.dp else 32.dp)
+                                    .clip(CircleShape)
+                                    .background(appleLiquidGlassLensBrush(isLightMode = isLightMode))
+                                    .border(0.75.dp, appleLiquidGlassLensBorderBrush(isLightMode = isLightMode), CircleShape)
+                                    .then(
+                                        if (!isPreviewMode) {
+                                            Modifier.clickable(
+                                                interactionSource = dockInteractionSource,
+                                                indication = null,
+                                                onClick = {
+                                                    focusRequester.requestFocus()
+                                                    onExpandClick()
+                                                }
+                                            )
+                                        } else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ModernSearchIcon(
+                                    tint = if (isLightMode) dockTextPrimary else Color.White.copy(alpha = 0.95f),
+                                    modifier = Modifier.size(if (isPreviewMode) 15.dp else 16.dp)
                                 )
-                        )
+                            }
+                        } else {
+                            ModernSearchIcon(
+                                tint = when {
+                                    isAccentGlow -> resolvedAccent
+                                    shouldUseLiquidGlass -> if (isLightMode) dockTextPrimary else Color.White.copy(alpha = 0.92f)
+                                    else -> dockIconTint
+                                },
+                                modifier = Modifier
+                                    .size(if (isPreviewMode) 18.dp else 20.dp)
+                                    .then(
+                                        if (!isPreviewMode) {
+                                            Modifier.clickable(
+                                                interactionSource = dockInteractionSource,
+                                                indication = null,
+                                                onClick = {
+                                                    focusRequester.requestFocus()
+                                                    onExpandClick()
+                                                }
+                                            )
+                                        } else Modifier
+                                    )
+                            )
+                        }
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        if (isEditorialMono) {
+                            Spacer(modifier = Modifier.width(11.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(if (isLightMode) Color(0x221C1917) else Color(0x28FFFFFF))
+                            )
+                            Spacer(modifier = Modifier.width(11.dp))
+                        } else {
+                            Spacer(modifier = Modifier.width(if (isFloatingGlass) 10.dp else 12.dp))
+                        }
 
                         if (isPreviewMode) {
                             Box(
@@ -787,13 +975,13 @@ fun SearchMorphingDock(
                                     }
                                 }
 
-                                if (isFloatingGlass) {
+                                if (isEditorialMono) {
                                     Box(
                                         modifier = Modifier
-                                            .padding(end = 4.dp)
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(resolvedAccent)
+                                            .padding(horizontal = 4.dp)
+                                            .width(1.dp)
+                                            .height(20.dp)
+                                            .background(if (isLightMode) Color(0x221C1917) else Color(0x28FFFFFF))
                                     )
                                 }
 

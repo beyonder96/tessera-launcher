@@ -43,12 +43,12 @@ object SearchBarStyleCatalog {
         SearchBarStyleOption(ROUNDED, "Rounded", "Barra única de cantos arredondados", isPro = false),
         SearchBarStyleOption(SPLIT_SQUARE, "Split Square", "Linhas retas com botão separado", isPro = false),
         SearchBarStyleOption(SQUARE, "Square", "Barra geométrica de cantos retos", isPro = false),
-        // PRO — novos estilos autorais
-        SearchBarStyleOption(MINIMAL_LINE, "Linha Minimal", "Traço inferior limpo sem caixa pesada", isPro = true),
-        SearchBarStyleOption(FLOATING_GLASS, "Vidro Flutuante", "Cápsula cristalina elevada com destaque", isPro = true),
-        SearchBarStyleOption(NOTHING_DOT, "Dot Matrix", "Estética técnica pontilhada e fonte mono", isPro = true),
-        SearchBarStyleOption(EDITORIAL_MONO, "Editorial Mono", "Contraste nítido com tipografia mono", isPro = true),
-        SearchBarStyleOption(ACCENT_GLOW, "Neon Edge", "Borda luminosa na cor de destaque", isPro = true),
+        // PRO — estilos autorais redesenhados
+        SearchBarStyleOption(MINIMAL_LINE, "Linha Minimal", "Trilho translúcido limpo com traço inferior preciso", isPro = true),
+        SearchBarStyleOption(FLOATING_GLASS, "Vidro Flutuante", "Cápsula cristalina com lente óptica e duplo aro", isPro = true),
+        SearchBarStyleOption(NOTHING_DOT, "Dot Matrix", "Chassi pontilhado Nothing OS com LED e fonte mono", isPro = true),
+        SearchBarStyleOption(EDITORIAL_MONO, "Editorial Mono", "Compartimentos com divisórias finas e fonte mono", isPro = true),
+        SearchBarStyleOption(ACCENT_GLOW, "Neon Edge", "Halo luminoso perimétrico na cor do tema", isPro = true),
     )
 
     val freeOptions: List<SearchBarStyleOption> get() = options.filter { !it.isPro }

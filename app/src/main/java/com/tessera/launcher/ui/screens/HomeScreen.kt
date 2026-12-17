@@ -925,6 +925,9 @@ fun HomeScreen(
                 // Relógio Tipográfico de Autor (FREE + PRO com preview ao pressionar)
                 val effectiveClockStyle = HomeClockCatalog.effective(uiState.homeClockStyle, uiState.hasProAccess)
                 if (effectiveClockStyle != HomeClockCatalog.NONE) {
+                    val isTallProClock = effectiveClockStyle == HomeClockCatalog.ANALOG_HALO ||
+                        effectiveClockStyle == HomeClockCatalog.DAY_ARC ||
+                        effectiveClockStyle == HomeClockCatalog.MONOLITH
                     EditorialClockWidget(
                         clockStyle = effectiveClockStyle,
                         formattedTime = uiState.formattedTime,
@@ -937,7 +940,14 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(bottom = if (uiState.isPhotoWidgetEnabled) 170.dp else 70.dp)
+                            .padding(
+                                bottom = when {
+                                    uiState.isPhotoWidgetEnabled && isTallProClock -> 196.dp
+                                    uiState.isPhotoWidgetEnabled -> 170.dp
+                                    isTallProClock -> 92.dp
+                                    else -> 70.dp
+                                }
+                            )
                     )
                 }
 
