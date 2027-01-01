@@ -272,6 +272,7 @@ fun PhotoStandByModal(
     LaunchedEffect(isOpen) {
         hasNotificationPolicyAccess = TesseraMediaService.isNotificationPolicyAccessGranted(context)
         if (isOpen) {
+            TesseraMediaService.ensureConnectedAndRefresh(context)
             seenNotificationSignatures = recentNotifications.associate { it.key to notificationSignature(it) }
             initializedSnapshots = true
             fullscreenNotification = null

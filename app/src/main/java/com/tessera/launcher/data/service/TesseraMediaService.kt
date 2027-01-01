@@ -11,11 +11,14 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -138,6 +141,12 @@ class TesseraMediaService : NotificationListenerService() {
         private val _notificationCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
         val notificationCounts: StateFlow<Map<String, Int>> = _notificationCounts.asStateFlow()
 
+        private val _isListenerConnected = MutableStateFlow(false)
+        val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
+
+        @Volatile
+        private var lastRebindAttemptRealtimeMs: Long = 0L
+
         @Volatile
         private var activeController: MediaController? = null
 
@@ -153,6 +162,57 @@ class TesseraMediaService : NotificationListenerService() {
         fun isNotificationAccessGranted(context: Context): Boolean {
             return NotificationManagerCompat.getEnabledListenerPackages(context)
                 .contains(context.packageName)
+        }
+
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(true)
+        }
+
+        fun openBatteryOptimizationSettings(context: Context) {
+            runCatching {
+                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }.onFailure {
+                runCatching {
+                    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                }
+            }
+        }
+
+        /**
+         * Garante que o NotificationListenerService esteja reconectado e relê a sessão de mídia ativa.
+         * Resolve desconexões fora do carregador causadas por Doze / otimização de bateria de OEMs.
+         */
+        fun ensureConnectedAndRefresh(context: Context, forceRebind: Boolean = false) {
+            val hasAccess = isNotificationAccessGranted(context)
+            if (!hasAccess) {
+                _isListenerConnected.value = false
+                return
+            }
+
+            val instance = serviceInstance
+            if (instance != null && !forceRebind) {
+                _isListenerConnected.value = true
+                instance.refreshActiveSession()
+                return
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (forceRebind || now - lastRebindAttemptRealtimeMs > 2_000L) {
+                lastRebindAttemptRealtimeMs = now
+                runCatching {
+                    val component = ComponentName(context.applicationContext, TesseraMediaService::class.java)
+                    requestRebind(component)
+                }
+            }
+            instance?.refreshActiveSession()
         }
 
         fun isNotificationPolicyAccessGranted(context: Context): Boolean {
@@ -405,10 +465,14 @@ class TesseraMediaService : NotificationListenerService() {
             restoreStandBySuppressionLocked(this)
         }
         super.onDestroy()
+        runCatching {
+            mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+        }
         runCatching { activeController?.unregisterCallback(controllerCallback) }
         activeController = null
         if (serviceInstance == this) {
             serviceInstance = null
+            _isListenerConnected.value = false
         }
     }
 
@@ -423,6 +487,15 @@ class TesseraMediaService : NotificationListenerService() {
             _activeNotifications.value = current
             updateNotificationsState()
         }
+
+        // Fallback para ROMs que atrasam OnActiveSessionsChangedListener fora do carregador
+        val hasMediaToken = sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+        if (hasMediaToken) {
+            val currentlyPlaying = activeController?.playbackState?.state == PlaybackState.STATE_PLAYING
+            if (activeController == null || !currentlyPlaying || activeController?.packageName == sbn.packageName) {
+                refreshActiveSession()
+            }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -434,6 +507,12 @@ class TesseraMediaService : NotificationListenerService() {
             current.remove(sbn.key)
             _activeNotifications.value = current
             updateNotificationsState()
+        }
+
+        if (activeController?.packageName == sbn.packageName &&
+            sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+        ) {
+            refreshActiveSession()
         }
     }
 
@@ -458,6 +537,7 @@ class TesseraMediaService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         serviceInstance = this
+        _isListenerConnected.value = true
         if (isStandBySuppressionDesired) {
             synchronized(standBySuppressionLock) {
                 if (isStandBySuppressionDesired) {
@@ -468,10 +548,15 @@ class TesseraMediaService : NotificationListenerService() {
         try {
             mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
             val component = ComponentName(this, TesseraMediaService::class.java)
+            runCatching {
+                mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+            }
             mediaSessionManager?.addOnActiveSessionsChangedListener(sessionsChangedListener, component)
             val controllers = mediaSessionManager?.getActiveSessions(component)
             updateActiveController(controllers)
-        } catch (_: SecurityException) {}
+        } catch (_: SecurityException) {
+            updateActiveController(emptyList())
+        }
 
         try {
             val currentNotifs = mutableMapOf<String, AppNotificationItem>()
@@ -492,31 +577,79 @@ class TesseraMediaService : NotificationListenerService() {
         super.onListenerDisconnected()
         if (serviceInstance == this) {
             serviceInstance = null
+            _isListenerConnected.value = false
         }
-        try {
+        runCatching {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
-        } catch (_: Exception) {}
-        activeController?.unregisterCallback(controllerCallback)
+        }
+        runCatching {
+            activeController?.unregisterCallback(controllerCallback)
+        }
         activeController = null
+
+        if (isNotificationAccessGranted(this)) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRebindAttemptRealtimeMs > 2_000L) {
+                lastRebindAttemptRealtimeMs = now
+                runCatching {
+                    requestRebind(ComponentName(this, TesseraMediaService::class.java))
+                }
+            }
+        }
+    }
+
+    private fun refreshActiveSession() {
+        val manager = mediaSessionManager ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager).also {
+            mediaSessionManager = it
+        }
+        val component = ComponentName(this, TesseraMediaService::class.java)
+        val controllers = runCatching {
+            manager?.getActiveSessions(component)
+        }.getOrNull()
+        updateActiveController(controllers)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractControllersFromActiveNotifications(): List<MediaController> {
+        val sbns = runCatching { activeNotifications }.getOrNull() ?: return emptyList()
+        val result = mutableListOf<MediaController>()
+        for (sbn in sbns) {
+            val extras = sbn.notification?.extras ?: continue
+            val token: MediaSession.Token? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+            } else {
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION)
+            }
+            if (token != null) {
+                runCatching { MediaController(this, token) }.getOrNull()?.let { result.add(it) }
+            }
+        }
+        return result
     }
 
     private fun updateActiveController(controllers: List<MediaController>? = null) {
-        val list = controllers ?: runCatching {
+        val sessionList = (controllers ?: runCatching {
             val component = ComponentName(this, TesseraMediaService::class.java)
             mediaSessionManager?.getActiveSessions(component)
-        }.getOrNull()
+        }.getOrNull()).orEmpty()
 
-        activeController?.unregisterCallback(controllerCallback)
+        val list = if (sessionList.isNotEmpty()) {
+            sessionList
+        } else {
+            extractControllersFromActiveNotifications()
+        }
+
+        runCatching { activeController?.unregisterCallback(controllerCallback) }
 
         // 1. Procura primeiro sessão de app de música tocando (ex: Spotify tocando)
-        var selected = list?.firstOrNull {
+        var selected = list.firstOrNull {
             it.playbackState?.state == PlaybackState.STATE_PLAYING &&
                     KNOWN_MUSIC_PACKAGES.contains(it.packageName)
         }
 
         // 2. Procura qualquer sessão tocando que NÃO seja ignorada (navegadores/IA)
         if (selected == null) {
-            selected = list?.firstOrNull {
+            selected = list.firstOrNull {
                 it.playbackState?.state == PlaybackState.STATE_PLAYING &&
                         !IGNORED_MEDIA_PACKAGES.contains(it.packageName)
             }
@@ -524,13 +657,24 @@ class TesseraMediaService : NotificationListenerService() {
 
         // 3. Procura sessão de app de música pausada
         if (selected == null) {
-            selected = list?.firstOrNull {
+            selected = list.firstOrNull {
                 KNOWN_MUSIC_PACKAGES.contains(it.packageName)
             }
         }
 
+        // 4. Fallback: qualquer sessão não ignorada presente (ex.: player alternativo pausado)
+        if (selected == null) {
+            selected = list.firstOrNull {
+                !IGNORED_MEDIA_PACKAGES.contains(it.packageName)
+            }
+        }
+
         activeController = selected
-        selected?.registerCallback(controllerCallback, handler)
+        selected?.let { controller ->
+            runCatching {
+                controller.registerCallback(controllerCallback, handler)
+            }
+        }
         updateFromActiveController(forceRefreshArtwork = true)
     }
 
@@ -587,14 +731,16 @@ class TesseraMediaService : NotificationListenerService() {
         }
 
         val trackSignature = "${controller.packageName}|$title|$artist|$album"
+        val isSameTrack = trackSignature == cachedTrackSignature
         val canReuseCachedArtwork = !forceRefreshArtwork &&
-            trackSignature == cachedTrackSignature &&
+            isSameTrack &&
             cachedTrackArtwork?.isRecycled == false
 
         val artwork: Bitmap? = if (canReuseCachedArtwork) {
             cachedTrackArtwork
         } else {
-            runCatching {
+            val previousArtworkForSameTrack = cachedTrackArtwork?.takeIf { !it.isRecycled && isSameTrack }
+            val decoded = runCatching {
                 val raw = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                     ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                     ?: metadata?.description?.iconBitmap
@@ -611,10 +757,11 @@ class TesseraMediaService : NotificationListenerService() {
                         bmp.copy(Bitmap.Config.ARGB_8888, false)
                     }.getOrNull() ?: bmp.takeIf { !it.isRecycled }
                 }
-            }.getOrNull().also { decoded ->
-                cachedTrackSignature = trackSignature
-                cachedTrackArtwork = decoded ?: cachedTrackArtwork?.takeIf { !it.isRecycled && trackSignature == cachedTrackSignature }
-            } ?: cachedTrackArtwork?.takeIf { !it.isRecycled && trackSignature == cachedTrackSignature }
+            }.getOrNull()
+
+            cachedTrackSignature = trackSignature
+            cachedTrackArtwork = decoded ?: previousArtworkForSameTrack
+            cachedTrackArtwork
         }
 
         _mediaState.value = MediaPlaybackInfo(

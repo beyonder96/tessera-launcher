@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Visibility
@@ -30,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,8 +40,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tessera.launcher.data.bridge.EcosystemSyncStatus
 import com.tessera.launcher.data.bridge.TesseraBridgeContract
 import com.tessera.launcher.data.bridge.TesseraCoreBridgeClient
 import com.tessera.launcher.ui.theme.CardShape
@@ -70,20 +73,33 @@ fun TesseraFinancePulseCard(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsState()
+    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsStateWithLifecycle()
 
-    if (snapshot == null || !snapshot!!.isInstalled) return
+    val snap = snapshot ?: return
+    if (!snap.isInstalled) return
 
-    val snap = snapshot!!
-    val hasSynced = snap.hasSyncedData
+    val hasFinance = snap.hasSyncedData && snap.hasFinanceData
     val isMasked = snap.isFinanceMasked
+    val syncStatus = snap.syncStatus
+    val statusHint = when {
+        hasFinance -> null
+        syncStatus == EcosystemSyncStatus.PERMISSION_DENIED -> snap.syncError ?: "Permissão negada entre apps (verifique assinatura)"
+        syncStatus == EcosystemSyncStatus.UNAVAILABLE -> snap.syncError ?: "Ponte do Tessera Core indisponível"
+        syncStatus == EcosystemSyncStatus.EMPTY -> snap.syncError ?: "Abra o Tessera Core para sincronizar"
+        syncStatus == EcosystemSyncStatus.ERROR -> snap.syncError ?: "Falha ao ler dados financeiros"
+        syncStatus == EcosystemSyncStatus.SYNCED && !snap.hasFinanceData -> "Sem colunas financeiras no snapshot"
+        else -> "Sincronizando..."
+    }
     val balStr = when {
-        !hasSynced -> "Sincronizando..."
+        !hasFinance -> when (syncStatus) {
+            EcosystemSyncStatus.SYNCING, EcosystemSyncStatus.IDLE -> "Sincronizando..."
+            else -> "Indisponível"
+        }
         isMasked -> "••••••"
         else -> "R$ ${currencyFormat.format(snap.financeBalance)}"
     }
     val vrStr = when {
-        !hasSynced -> "—"
+        !hasFinance -> "—"
         isMasked -> "••••••"
         else -> "R$ ${currencyFormat.format(snap.financeVrBalance)}"
     }
@@ -119,8 +135,14 @@ fun TesseraFinancePulseCard(
                         }
                         context.startActivity(intent)
                     } catch (_: Exception) {
-                        val launch = context.packageManager.getLaunchIntentForPackage(TesseraBridgeContract.CORE_PACKAGE)
-                        if (launch != null) context.startActivity(launch)
+                        val launch = context.packageManager
+                            .getLaunchIntentForPackage(TesseraBridgeContract.CORE_PACKAGE)
+                            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        if (launch != null) {
+                            context.startActivity(launch)
+                        } else {
+                            Toast.makeText(context, "Tessera Core não encontrado", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             )
@@ -159,28 +181,67 @@ fun TesseraFinancePulseCard(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(maskButtonBg)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                coroutineScope.launch {
-                                    TesseraCoreBridgeClient.toggleFinanceMask()
-                                }
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isMasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = "Ocultar valores",
-                        tint = cardTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (!hasFinance) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(maskButtonBg)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        TesseraCoreBridgeClient.refreshSnapshot()
+                                        Toast.makeText(context, "Atualizando finanças...", Toast.LENGTH_SHORT).show()
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Tentar sincronizar novamente",
+                                tint = cardTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(maskButtonBg)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        val res = TesseraCoreBridgeClient.toggleFinanceMask()
+                                        res.onFailure {
+                                            val nextLocal = !isMasked
+                                            TesseraCoreBridgeClient.setLocalFinanceMasked(nextLocal)
+                                            Toast.makeText(
+                                                context,
+                                                if (nextLocal) "Valores ocultos localmente" else "Valores exibidos localmente",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isMasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (isMasked) "Mostrar valores" else "Ocultar valores",
+                            tint = cardTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
@@ -191,7 +252,7 @@ fun TesseraFinancePulseCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Saldo em Contas",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
@@ -202,11 +263,15 @@ fun TesseraFinancePulseCard(
                         text = balStr,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp
+                            fontSize = if (hasFinance) 22.sp else 18.sp
                         ),
-                        color = cardTextPrimary
+                        color = cardTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
@@ -221,9 +286,20 @@ fun TesseraFinancePulseCard(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 17.sp
                         ),
-                        color = Color(0xFF00E676)
+                        color = if (hasFinance) Color(0xFF00E676) else cardTextSecondary
                     )
                 }
+            }
+
+            if (statusHint != null && syncStatus != EcosystemSyncStatus.SYNCING && syncStatus != EcosystemSyncStatus.IDLE) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "$statusHint • Toque em ↻ para tentar novamente",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = cardTextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -240,13 +316,18 @@ fun TesseraTimeClockCard(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsState()
+    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsStateWithLifecycle()
 
     if (snapshot == null || !snapshot!!.isInstalled) return
 
     val snap = snapshot!!
     val hasSynced = snap.hasSyncedData
-    val status = if (hasSynced) (snap.timeClockStatus ?: "CLT") else "Aguardando sincronização"
+    val status = if (hasSynced) {
+        snap.timeClockStatus ?: "CLT"
+    } else when (snap.syncStatus) {
+        EcosystemSyncStatus.SYNCING, EcosystemSyncStatus.IDLE -> "Sincronizando..."
+        else -> snap.syncError ?: "Indisponível"
+    }
     val workedMin = snap.timeClockWorkedMinutes
     val targetMin = snap.timeClockTargetMinutes.coerceAtLeast(60)
     val progress = if (hasSynced) (workedMin.toFloat() / targetMin).coerceIn(0f, 1f) else 0f
@@ -282,7 +363,9 @@ fun TesseraTimeClockCard(
                         }
                         context.startActivity(intent)
                     } catch (_: Exception) {
-                        val launch = context.packageManager.getLaunchIntentForPackage(TesseraBridgeContract.CORE_PACKAGE)
+                        val launch = context.packageManager
+                            .getLaunchIntentForPackage(TesseraBridgeContract.CORE_PACKAGE)
+                            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                         if (launch != null) context.startActivity(launch)
                     }
                 }
@@ -418,7 +501,7 @@ fun TesseraMarketCard(
     isLightMode: Boolean = false
 ) {
     val context = LocalContext.current
-    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsState()
+    val snapshot by TesseraCoreBridgeClient.snapshot.collectAsStateWithLifecycle()
 
     if (snapshot == null || !snapshot!!.isInstalled) return
 
@@ -511,7 +594,10 @@ fun TesseraMarketCard(
 
             if (!hasSynced) {
                 Text(
-                    text = "Aguardando sincronização de itens",
+                    text = when (snap.syncStatus) {
+                        EcosystemSyncStatus.SYNCING, EcosystemSyncStatus.IDLE -> "Sincronizando itens..."
+                        else -> snap.syncError ?: "Sincronização indisponível"
+                    },
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = cardTextPrimary
                 )

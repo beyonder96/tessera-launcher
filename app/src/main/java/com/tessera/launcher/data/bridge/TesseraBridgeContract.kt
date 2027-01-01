@@ -53,13 +53,28 @@ object TesseraBridgeContract {
     const val EXTRA_THEME_MODE = "theme_mode" // "JOURNAL", "AMOLED", "SYSTEM"
 }
 
+enum class EcosystemSyncStatus {
+    IDLE,
+    SYNCING,
+    SYNCED,
+    EMPTY,
+    UNAVAILABLE,
+    PERMISSION_DENIED,
+    ERROR
+}
+
 /**
  * Snapshot reativo consolidado do ecossistema Tessera.
  * Transmitido via ContentProvider/ContentObserver para latência ultra-baixa (< 15ms).
  */
+@androidx.compose.runtime.Immutable
 data class TesseraEcosystemSnapshot(
     val isInstalled: Boolean = false,
     val hasSyncedData: Boolean = false,
+    val hasFinanceData: Boolean = false,
+    val syncStatus: EcosystemSyncStatus = EcosystemSyncStatus.IDLE,
+    val syncError: String? = null,
+    val lastSyncedAtMs: Long = 0L,
     val dailyVerseText: String? = null,
     val dailyVerseRef: String? = null,
     val verseStreakDays: Int = 0,

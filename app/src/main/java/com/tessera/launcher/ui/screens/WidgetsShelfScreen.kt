@@ -191,6 +191,11 @@ fun WidgetsShelfScreen(
     val ecosystemSnapshot by TesseraCoreBridgeClient.snapshot.collectAsState()
     var isQuickEditOpen by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        TesseraCoreBridgeClient.refreshSnapshot()
+        com.tessera.launcher.data.service.TesseraMediaService.ensureConnectedAndRefresh(context)
+    }
+
     LaunchedEffect(isQuickEditOpen) {
         onQuickEditVisibilityChange(isQuickEditOpen)
     }
