@@ -61,7 +61,17 @@
 Você pode obter o APK compilado pronto para instalação no seu Android:
 - 🚀 **APK Release (Otimizado):** [`apk/tessera-launcher-release.apk`](apk/tessera-launcher-release.apk)
 - 📦 **APK Debug:** [`apk/tessera-launcher-debug.apk`](apk/tessera-launcher-debug.apk)
-- 🏷️ **Página de Releases:** [Baixar na Release v4.4.1](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.4.1)
+- 🏷️ **Página de Releases:** [Baixar na Release v4.5.0](https://github.com/beyonder96/tessera-launcher/releases/tag/v4.5.0)
+
+### 🆕 Novidades na v4.5.0
+- 🎤 **Letras Animadas estilo Apple Music no Modo StandBy:**
+  - Painel de letras sincronizadas (`.lrc`) lado a lado com o player em paisagem (`42%`/`58%`) e alternância fluida via botão `LETRAS` em retrato, com fundo ambiente vivo derivado da capa do álbum.
+  - Foco com física de mola na linha ativa, desfoque/opacidade progressivos (Android 12+ com fallback em versões anteriores), scroll centralizado, pulso em pausas instrumentais, toque em qualquer verso para pular (`seek`) e cache local em memória/disco via LRCLIB.
+- 🎵 **Correção do Player na Central e no Stand fora do carregador (Issue #7):**
+  - Reconexão automática do `NotificationListenerService` (`requestRebind`), fallback via `Notification.EXTRA_MEDIA_SESSION` para ROMs com economia de bateria agressiva, atualização sob demanda ao abrir a Central/StandBy e correção do cache de capa ao trocar de faixa.
+  - Aviso acionável no card de música quando o serviço é pausado pela otimização de bateria.
+- 💰 **Diagnóstico e Proteção Anti-Travamento no Bridge de Finanças:**
+  - Pré-validação do `ContentProvider`, watchdog de 4,5s para eliminar o travamento eterno em *"Sincronizando..."*, fallback para `FINANCE_PULSE_URI`, botão de tentar novamente e máscara local no ícone do olho nos cards do ecossistema Tessera Core.
 
 ### 🆕 Novidades na v4.4.1
 - 🕰️ **Redesign Completo dos Relógios PRO da Home:**
