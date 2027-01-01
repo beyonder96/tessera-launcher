@@ -60,11 +60,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tessera.launcher.data.service.MediaPlaybackInfo
+import com.tessera.launcher.data.service.TesseraMediaService
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -203,14 +206,31 @@ fun AppleMusicJournalCard(
     }
 
     // 2. Estado Vazio / Sem música ativa
+    val context = LocalContext.current
+    val isListenerConnected by TesseraMediaService.isListenerConnected.collectAsStateWithLifecycle()
     if (media == null || !media.hasActiveSession || media.title.isBlank()) {
+        val showReconnectHint = !isListenerConnected
+        val isBatteryRestricted = remember(showReconnectHint) {
+            showReconnectHint && !TesseraMediaService.isIgnoringBatteryOptimizations(context)
+        }
         Box(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(cardBg)
                 .border(0.5.dp, borderColor, RoundedCornerShape(22.dp))
-                .tesseraPressable(onClick = onOpenMusicApp)
+                .tesseraPressable(
+                    onClick = {
+                        if (showReconnectHint) {
+                            TesseraMediaService.ensureConnectedAndRefresh(context, forceRebind = true)
+                            if (isBatteryRestricted) {
+                                TesseraMediaService.openBatteryOptimizationSettings(context)
+                            }
+                        } else {
+                            onOpenMusicApp()
+                        }
+                    }
+                )
                 .padding(16.dp)
         ) {
             Row(
@@ -226,13 +246,17 @@ fun AppleMusicJournalCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Player em Espera",
+                        text = if (showReconnectHint) "Reconectando Player" else "Player em Espera",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textPrimary
                     )
                     Text(
-                        text = "Toque para abrir ${media?.appDisplayName ?: "Música"} e reproduzir.",
+                        text = when {
+                            isBatteryRestricted -> "Bateria pode estar pausando o serviço. Toque para liberar em segundo plano."
+                            showReconnectHint -> "Toque para reconectar o leitor de mídia em segundo plano."
+                            else -> "Toque para abrir ${media?.appDisplayName ?: "Música"} e reproduzir."
+                        },
                         fontSize = 11.5.sp,
                         color = textSecondary
                     )

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -12,6 +13,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -63,6 +67,7 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -86,6 +91,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +136,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.tessera.launcher.data.bridge.TesseraCoreBridgeClient
 import com.tessera.launcher.data.helper.CalendarEventInfo
+import com.tessera.launcher.data.helper.LyricsHelper
+import com.tessera.launcher.data.helper.LyricsUiState
 import com.tessera.launcher.data.service.MediaPlaybackInfo
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -2059,12 +2067,53 @@ internal fun StandByFullMusicPage(
         mediaPlayback.isPlaying || (mediaPlayback.hasActiveSession && mediaPlayback.title.isNotBlank())
     )
 
+    var showLyrics by rememberSaveable { mutableStateOf(true) }
+    var lyricsRetryToken by remember { mutableIntStateOf(0) }
+    var lyricsState by remember { mutableStateOf<LyricsUiState>(LyricsUiState.Idle) }
+
+    val trackSignature = remember(
+        mediaPlayback?.title,
+        mediaPlayback?.artist,
+        mediaPlayback?.durationMs
+    ) {
+        if (!isMusicActive) ""
+        else LyricsHelper.buildTrackSignature(
+            title = mediaPlayback.title,
+            artist = mediaPlayback.artist,
+            durationMs = mediaPlayback.durationMs
+        )
+    }
+
+    LaunchedEffect(trackSignature, isMusicActive, showLyrics, lyricsRetryToken) {
+        if (!isMusicActive || !showLyrics || trackSignature.isBlank()) {
+            if (!isMusicActive) lyricsState = LyricsUiState.Idle
+            return@LaunchedEffect
+        }
+        val currentLoaded = (lyricsState as? LyricsUiState.Loaded)?.lyrics
+        if (currentLoaded?.signature == trackSignature && lyricsRetryToken == 0) return@LaunchedEffect
+
+        lyricsState = LyricsUiState.Loading
+        val result = LyricsHelper.fetchLyrics(
+            context = context,
+            title = mediaPlayback.title,
+            artist = mediaPlayback.artist,
+            album = mediaPlayback.album,
+            durationMs = mediaPlayback.durationMs
+        )
+        lyricsState = if (result != null) {
+            LyricsUiState.Loaded(result)
+        } else {
+            LyricsUiState.Unavailable
+        }
+    }
+
     var calculatedPos by remember { mutableLongStateOf(mediaPlayback?.getCalculatedPositionMs() ?: 0L) }
-    LaunchedEffect(mediaPlayback, isMusicActive) {
+    LaunchedEffect(mediaPlayback, isMusicActive, showLyrics) {
+        val tickMs = if (showLyrics && isMusicActive) 90L else 500L
         while (true) {
             calculatedPos = mediaPlayback?.getCalculatedPositionMs() ?: 0L
             if (mediaPlayback?.isPlaying != true) break
-            delay(500L)
+            delay(tickMs)
         }
     }
 
@@ -2084,36 +2133,51 @@ internal fun StandByFullMusicPage(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        ambientPalette.first,
-                        ambientPalette.second,
-                        Color(0xFF1A1614)
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(1400f, 900f)
-                )
-            )
-    ) {
-        // Glow suave atrás da capa
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            ambientPalette.first.copy(alpha = 0.45f),
-                            Color.Transparent
-                        ),
-                        center = Offset(320f, 360f),
-                        radius = 780f
-                    )
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        StandByAmbientAnimatedBackdrop(
+            primaryColor = ambientPalette.first,
+            secondaryColor = ambientPalette.second,
+            isPlaying = mediaPlayback?.isPlaying == true
         )
+
+        val lyricsToggleButton: @Composable (Modifier) -> Unit = { mod ->
+            val activeBg = if (showLyrics) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f)
+            val activeTint = if (showLyrics) Color.White else Color(0xFFCBBFB6)
+            Row(
+                modifier = mod
+                    .clip(CircleShape)
+                    .background(activeBg)
+                    .border(
+                        BorderStroke(
+                            width = 1.dp,
+                            color = if (showLyrics) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f)
+                        ),
+                        shape = CircleShape
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showLyrics = !showLyrics }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lyrics,
+                    contentDescription = if (showLyrics) "Ocultar letras" else "Mostrar letras",
+                    tint = activeTint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "LETRAS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = activeTint
+                )
+            }
+        }
 
         val artworkBlock: @Composable (Modifier) -> Unit = { mod ->
             Box(
@@ -2145,42 +2209,79 @@ internal fun StandByFullMusicPage(
                     )
                 }
 
-                // Badge circular no canto inferior direito igual ao print 4
+                // Badge circular de alternância de Letras no canto inferior direito
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(12.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showLyrics) Color.White.copy(alpha = 0.90f)
+                            else Color.Black.copy(alpha = 0.65f)
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showLyrics = !showLyrics }
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                            contentDescription = "Fila",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(9.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lyrics,
+                        contentDescription = if (showLyrics) "Ocultar letras" else "Mostrar letras",
+                        tint = if (showLyrics) Color(0xFF1A1614) else Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
+            }
+        }
+
+        val footerRow: @Composable () -> Unit = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenMusicApp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = Color(0xFFB8AEA6),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = (mediaPlayback?.appDisplayName?.ifBlank { "PLAYER" } ?: "PLAYER").uppercase(Locale.getDefault()),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        color = Color(0xFFB8AEA6)
+                    )
+                }
+
+                if (isMusicActive) {
+                    lyricsToggleButton(Modifier)
+                }
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = "Volume de mídia",
+                    tint = Color(0xFFCBBFB6),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showSystemMediaVolumeUi(context) }
+                        )
+                )
             }
         }
 
@@ -2246,84 +2347,228 @@ internal fun StandByFullMusicPage(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Rodapé: ^ SPOTIFY + Volume (igual ao print 4)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenMusicApp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = null,
-                            tint = Color(0xFFB8AEA6),
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = (mediaPlayback?.appDisplayName?.ifBlank { "PLAYER" } ?: "PLAYER").uppercase(Locale.getDefault()),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp,
-                            color = Color(0xFFB8AEA6)
-                        )
-                    }
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = "Volume de mídia",
-                        tint = Color(0xFFCBBFB6),
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { showSystemMediaVolumeUi(context) }
-                            )
-                    )
-                }
+                footerRow()
             }
         }
 
         if (isLandscape) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 42.dp, vertical = 28.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(42.dp)
-            ) {
-                Box(
+            if (isMusicActive && showLyrics) {
+                Row(
                     modifier = Modifier
-                        .weight(0.45f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp)
                 ) {
-                    artworkBlock(Modifier.fillMaxHeight(0.86f))
+                    // Coluna esquerda compacta: capa + metadados + controles
+                    Column(
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        artworkBlock(Modifier.fillMaxHeight(0.44f))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = mediaPlayback.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF6ECE2),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = mediaPlayback.artist,
+                            fontSize = 13.5.sp,
+                            color = Color(0xFFCBBFB6),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        StandByMusicTransportRow(
+                            isPlaying = mediaPlayback.isPlaying,
+                            isMusicActive = true,
+                            buttonSize = 36.dp,
+                            playSize = 48.dp,
+                            spacing = 24.dp,
+                            tint = Color.White,
+                            onSkipPrevious = onSkipPrevious,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipNext = onSkipNext,
+                            onOpenMusicApp = onOpenMusicApp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        StandByMusicProgressSection(
+                            positionMs = calculatedPos,
+                            durationMs = mediaPlayback.durationMs,
+                            barHeight = 5.dp,
+                            onSeekTo = onSeekTo
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        footerRow()
+                    }
+
+                    // Coluna direita: letras animadas estilo Apple Music
+                    StandByLyricsView(
+                        lyricsState = lyricsState,
+                        positionMs = calculatedPos,
+                        isPlaying = mediaPlayback.isPlaying,
+                        isLandscape = true,
+                        onSeekTo = onSeekTo,
+                        onRetry = { lyricsRetryToken += 1 },
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                    )
                 }
-                controlsColumn(
-                    Modifier
-                        .weight(0.55f)
-                        .fillMaxHeight()
-                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 42.dp, vertical = 28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(42.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.45f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        artworkBlock(Modifier.fillMaxHeight(0.86f))
+                    }
+                    controlsColumn(
+                        Modifier
+                            .weight(0.55f)
+                            .fillMaxHeight()
+                    )
+                }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                artworkBlock(Modifier.fillMaxWidth(0.72f))
-                Spacer(modifier = Modifier.height(28.dp))
-                controlsColumn(Modifier.fillMaxWidth())
+            AnimatedContent(
+                targetState = isMusicActive && showLyrics,
+                transitionSpec = {
+                    fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(200))
+                },
+                label = "portraitMusicLyricsMode"
+            ) { showingLyrics ->
+                if (showingLyrics && isMusicActive) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Cabeçalho compacto com miniatura da capa
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenMusicApp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF1E1A18)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (albumBitmap != null) {
+                                    Image(
+                                        bitmap = albumBitmap,
+                                        contentDescription = "Capa do álbum",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color(0xFFCBBFB6),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mediaPlayback.title,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF6ECE2),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = mediaPlayback.artist,
+                                    fontSize = 13.5.sp,
+                                    color = Color(0xFFCBBFB6),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        StandByLyricsView(
+                            lyricsState = lyricsState,
+                            positionMs = calculatedPos,
+                            isPlaying = mediaPlayback.isPlaying,
+                            isLandscape = false,
+                            onSeekTo = onSeekTo,
+                            onRetry = { lyricsRetryToken += 1 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        StandByMusicProgressSection(
+                            positionMs = calculatedPos,
+                            durationMs = mediaPlayback.durationMs,
+                            barHeight = 5.dp,
+                            onSeekTo = onSeekTo
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        StandByMusicTransportRow(
+                            isPlaying = mediaPlayback.isPlaying,
+                            isMusicActive = true,
+                            buttonSize = 40.dp,
+                            playSize = 54.dp,
+                            spacing = 32.dp,
+                            tint = Color.White,
+                            onSkipPrevious = onSkipPrevious,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipNext = onSkipNext,
+                            onOpenMusicApp = onOpenMusicApp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        footerRow()
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        artworkBlock(Modifier.fillMaxWidth(0.72f))
+                        Spacer(modifier = Modifier.height(28.dp))
+                        controlsColumn(Modifier.fillMaxWidth())
+                    }
+                }
             }
         }
     }

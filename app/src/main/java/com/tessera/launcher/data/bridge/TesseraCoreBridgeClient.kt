@@ -27,16 +27,24 @@ object TesseraCoreBridgeClient {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var appContext: Context? = null
     private var contentObserver: ContentObserver? = null
+    @Volatile
+    private var isObserverRegistered: Boolean = false
 
     private val _snapshot = MutableStateFlow<TesseraEcosystemSnapshot?>(null)
     val snapshot: StateFlow<TesseraEcosystemSnapshot?> = _snapshot.asStateFlow()
+
+    private val _isLocalFinanceMasked = MutableStateFlow<Boolean?>(null)
+    val isLocalFinanceMasked: StateFlow<Boolean?> = _isLocalFinanceMasked.asStateFlow()
 
     @Volatile
     var isInitialized: Boolean = false
         private set
 
     fun init(context: Context) {
-        if (isInitialized) return
+        if (isInitialized) {
+            ensureObserverRegistered(context.applicationContext)
+            return
+        }
         val app = context.applicationContext
         appContext = app
         isInitialized = true
@@ -48,18 +56,28 @@ object TesseraCoreBridgeClient {
             }
         }
         contentObserver = observer
+        ensureObserverRegistered(app)
+        refreshSnapshot()
+    }
 
+    private fun ensureObserverRegistered(ctx: Context) {
+        if (isObserverRegistered) return
+        val observer = contentObserver ?: return
         try {
-            app.contentResolver.registerContentObserver(
+            ctx.contentResolver.registerContentObserver(
                 TesseraBridgeContract.SNAPSHOT_URI,
                 true,
                 observer
             )
+            ctx.contentResolver.registerContentObserver(
+                TesseraBridgeContract.FINANCE_PULSE_URI,
+                true,
+                observer
+            )
+            isObserverRegistered = true
         } catch (e: Exception) {
             Log.w(TAG, "Não foi possível registrar ContentObserver (Core pode não estar instalado): ${e.message}")
         }
-
-        refreshSnapshot()
     }
 
     fun isCoreInstalled(): Boolean {
@@ -78,29 +96,167 @@ object TesseraCoreBridgeClient {
         }
     }
 
+    private fun parseDoubleFlexible(raw: String?): Double? {
+        val cleaned = raw?.trim()
+            ?.replace("R$", "")
+            ?.replace("\\s+".toRegex(), "")
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val normalized = when {
+            cleaned.contains(",") && cleaned.contains(".") -> {
+                if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+                    cleaned.replace(".", "").replace(",", ".")
+                } else {
+                    cleaned.replace(",", "")
+                }
+            }
+            cleaned.contains(",") -> cleaned.replace(",", ".")
+            else -> cleaned
+        }
+        return normalized.toDoubleOrNull()
+    }
+
+    private fun android.database.Cursor.readStringColumn(col: String): String? = runCatching {
+        val idx = getColumnIndex(col)
+        if (idx >= 0 && !isNull(idx)) getString(idx) else null
+    }.getOrNull()
+
+    private fun android.database.Cursor.readIntColumn(col: String, default: Int = 0): Int = runCatching {
+        val idx = getColumnIndex(col)
+        if (idx < 0 || isNull(idx)) return@runCatching default
+        when (getType(idx)) {
+            android.database.Cursor.FIELD_TYPE_INTEGER -> getInt(idx)
+            android.database.Cursor.FIELD_TYPE_FLOAT -> getDouble(idx).toInt()
+            android.database.Cursor.FIELD_TYPE_STRING -> getString(idx)?.trim()?.toIntOrNull()
+                ?: parseDoubleFlexible(getString(idx))?.toInt()
+                ?: default
+            else -> default
+        }
+    }.getOrDefault(default)
+
+    private fun android.database.Cursor.readDoubleColumn(col: String): Double? = runCatching {
+        val idx = getColumnIndex(col)
+        if (idx < 0 || isNull(idx)) return@runCatching null
+        when (getType(idx)) {
+            android.database.Cursor.FIELD_TYPE_FLOAT -> getDouble(idx)
+            android.database.Cursor.FIELD_TYPE_INTEGER -> getLong(idx).toDouble()
+            android.database.Cursor.FIELD_TYPE_STRING -> parseDoubleFlexible(getString(idx))
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun android.database.Cursor.readBooleanColumn(col: String): Boolean? = runCatching {
+        val idx = getColumnIndex(col)
+        if (idx < 0 || isNull(idx)) return@runCatching null
+        when (getType(idx)) {
+            android.database.Cursor.FIELD_TYPE_INTEGER -> getInt(idx) != 0
+            android.database.Cursor.FIELD_TYPE_STRING -> {
+                val value = getString(idx)?.trim()?.lowercase()
+                when (value) {
+                    "1", "true", "yes", "sim" -> true
+                    "0", "false", "no", "nao", "não" -> false
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun android.database.Cursor.hasAnyColumn(vararg names: String): Boolean =
+        names.any { getColumnIndex(it) >= 0 }
+
+    private fun queryFinanceFallback(ctx: Context): Triple<Double?, Double?, Boolean?> {
+        return try {
+            ctx.contentResolver.query(
+                TesseraBridgeContract.FINANCE_PULSE_URI,
+                null,
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (!c.moveToFirst()) return@use Triple(null, null, null)
+                val bal = c.readDoubleColumn("finance_balance") ?: c.readDoubleColumn("balance")
+                val vr = c.readDoubleColumn("finance_vr_balance") ?: c.readDoubleColumn("vr_balance")
+                val masked = c.readBooleanColumn("is_finance_masked") ?: c.readBooleanColumn("is_masked")
+                Triple(bal, vr, masked)
+            } ?: Triple(null, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Fallback FINANCE_PULSE_URI falhou: ${e.message}")
+            Triple(null, null, null)
+        }
+    }
+
+    fun setLocalFinanceMasked(masked: Boolean) {
+        _isLocalFinanceMasked.value = masked
+        _snapshot.value?.let { current ->
+            _snapshot.value = current.copy(isFinanceMasked = masked)
+        }
+    }
+
     fun refreshSnapshot() {
+        val ctx = appContext ?: return
         scope.launch {
-            val ctx = appContext ?: return@launch
             if (!isCoreInstalled()) {
                 _snapshot.value = null
                 return@launch
             }
 
-            // Core está instalado: marca instalado aguardando dados da ponte
-            if (_snapshot.value == null) {
-                _snapshot.value = TesseraEcosystemSnapshot(
+            ensureObserverRegistered(ctx)
+
+            val previous = _snapshot.value
+            val baseSnapshot = previous ?: TesseraEcosystemSnapshot(
+                isInstalled = true,
+                hasSyncedData = false,
+                hasFinanceData = false,
+                syncStatus = EcosystemSyncStatus.SYNCING,
+                dailyVerseText = "O Senhor é o meu pastor; de nada terei falta.",
+                dailyVerseRef = "Salmos 23:1 • Tessera",
+                verseStreakDays = 1,
+                timeClockStatus = "Aguardando sincronização",
+                timeClockWorkedMinutes = 0,
+                timeClockTargetMinutes = 480,
+                financeBalance = 0.0,
+                financeVrBalance = 0.0,
+                isFinanceMasked = _isLocalFinanceMasked.value ?: false,
+                marketPendingCount = 0
+            )
+            if (previous == null) {
+                _snapshot.value = baseSnapshot
+            } else if (!previous.hasSyncedData && previous.syncStatus != EcosystemSyncStatus.SYNCING) {
+                _snapshot.value = previous.copy(syncStatus = EcosystemSyncStatus.SYNCING, syncError = null)
+            }
+
+            // Diagnóstico rápido do ContentProvider antes de consultar
+            val providerInfo = runCatching {
+                ctx.packageManager.resolveContentProvider(TesseraBridgeContract.AUTHORITY, 0)
+            }.getOrNull()
+            if (providerInfo == null) {
+                _snapshot.value = baseSnapshot.copy(
                     isInstalled = true,
-                    hasSyncedData = false,
-                    dailyVerseText = "O Senhor é o meu pastor; de nada terei falta.",
-                    dailyVerseRef = "Salmos 23:1 • Tessera",
-                    verseStreakDays = 1,
-                    timeClockStatus = "Aguardando sincronização",
-                    timeClockWorkedMinutes = 0,
-                    timeClockTargetMinutes = 480,
-                    financeBalance = 0.0,
-                    financeVrBalance = 0.0,
-                    marketPendingCount = 0
+                    syncStatus = EcosystemSyncStatus.UNAVAILABLE,
+                    syncError = "Ponte '${TesseraBridgeContract.AUTHORITY}' não encontrada no Core"
                 )
+                return@launch
+            }
+            if (!providerInfo.exported) {
+                _snapshot.value = baseSnapshot.copy(
+                    isInstalled = true,
+                    syncStatus = EcosystemSyncStatus.PERMISSION_DENIED,
+                    syncError = "Provider do Core não está exportado"
+                )
+                return@launch
+            }
+
+            val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val watchdogJob = scope.launch {
+                kotlinx.coroutines.delay(4_500L)
+                if (!completed.get() && _snapshot.value?.syncStatus == EcosystemSyncStatus.SYNCING) {
+                    _snapshot.value = baseSnapshot.copy(
+                        isInstalled = true,
+                        syncStatus = EcosystemSyncStatus.ERROR,
+                        syncError = "Tempo esgotado aguardando o Tessera Core"
+                    )
+                }
             }
 
             try {
@@ -111,65 +267,137 @@ object TesseraCoreBridgeClient {
                     null,
                     null
                 )
+                completed.set(true)
+                watchdogJob.cancel()
 
                 if (cursor == null) {
-                    Log.w(TAG, "ContentResolver retornou cursor nulo para ${TesseraBridgeContract.SNAPSHOT_URI}. " +
+                    val (fbBal, fbVr, fbMasked) = queryFinanceFallback(ctx)
+                    if (fbBal != null || fbVr != null) {
+                        val effectiveMasked = _isLocalFinanceMasked.value ?: fbMasked ?: baseSnapshot.isFinanceMasked
+                        _snapshot.value = baseSnapshot.copy(
+                            isInstalled = true,
+                            hasSyncedData = true,
+                            hasFinanceData = true,
+                            syncStatus = EcosystemSyncStatus.SYNCED,
+                            syncError = null,
+                            lastSyncedAtMs = System.currentTimeMillis(),
+                            financeBalance = fbBal ?: baseSnapshot.financeBalance,
+                            financeVrBalance = fbVr ?: baseSnapshot.financeVrBalance,
+                            isFinanceMasked = effectiveMasked
+                        )
+                    } else {
+                        Log.w(TAG, "ContentResolver retornou cursor nulo para ${TesseraBridgeContract.SNAPSHOT_URI}. " +
                             "Verifique se o ContentProvider está ativo e com android:exported=\"true\" no Tessera Core.")
+                        _snapshot.value = baseSnapshot.copy(
+                            isInstalled = true,
+                            syncStatus = EcosystemSyncStatus.UNAVAILABLE,
+                            syncError = "Ponte do Tessera Core indisponível"
+                        )
+                    }
                     return@launch
                 }
 
                 cursor.use { c ->
                     if (c.moveToFirst()) {
-                        fun getString(col: String): String? =
-                            try { c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getString(it) } } catch (_: Exception) { null }
-                        fun getInt(col: String, default: Int = 0): Int =
-                            try { c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getInt(it) } ?: default } catch (_: Exception) { default }
-                        fun getDouble(col: String, default: Double = 0.0): Double =
-                            try { c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getDouble(it) } ?: default } catch (_: Exception) { default }
-                        fun getBoolean(col: String, default: Boolean = false): Boolean =
-                            try { c.getColumnIndex(col).takeIf { it >= 0 }?.let { c.getInt(it) == 1 } ?: default } catch (_: Exception) { default }
-
-                        val topItemsRaw = getString("market_top_items") ?: ""
+                        val topItemsRaw = c.readStringColumn("market_top_items") ?: ""
                         val topItemsList = if (topItemsRaw.isNotBlank()) {
                             topItemsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                         } else emptyList()
 
+                        val hasFinanceCols = c.hasAnyColumn(
+                            "finance_balance",
+                            "finance_vr_balance",
+                            "balance",
+                            "vr_balance"
+                        )
+                        var snapBal = c.readDoubleColumn("finance_balance") ?: c.readDoubleColumn("balance")
+                        var snapVr = c.readDoubleColumn("finance_vr_balance") ?: c.readDoubleColumn("vr_balance")
+                        var snapMasked = c.readBooleanColumn("is_finance_masked") ?: c.readBooleanColumn("is_masked")
+
+                        if (!hasFinanceCols || (snapBal == null && snapVr == null)) {
+                            val (fbBal, fbVr, fbMasked) = queryFinanceFallback(ctx)
+                            if (fbBal != null) snapBal = fbBal
+                            if (fbVr != null) snapVr = fbVr
+                            if (snapMasked == null && fbMasked != null) snapMasked = fbMasked
+                        }
+
+                        val hasFinance = snapBal != null || snapVr != null || hasFinanceCols
+                        val effectiveMasked = _isLocalFinanceMasked.value ?: snapMasked ?: baseSnapshot.isFinanceMasked
+
                         val newSnapshot = TesseraEcosystemSnapshot(
                             isInstalled = true,
                             hasSyncedData = true,
-                            dailyVerseText = getString("daily_verse_text") ?: _snapshot.value?.dailyVerseText,
-                            dailyVerseRef = getString("daily_verse_ref") ?: _snapshot.value?.dailyVerseRef,
-                            verseStreakDays = getInt("verse_streak_days", _snapshot.value?.verseStreakDays ?: 1),
-                            marketPendingCount = getInt("market_pending_count", 0),
-                            marketEstimatedTotal = getDouble("market_estimated_total", 0.0),
+                            hasFinanceData = hasFinance,
+                            syncStatus = EcosystemSyncStatus.SYNCED,
+                            syncError = null,
+                            lastSyncedAtMs = System.currentTimeMillis(),
+                            dailyVerseText = c.readStringColumn("daily_verse_text") ?: baseSnapshot.dailyVerseText,
+                            dailyVerseRef = c.readStringColumn("daily_verse_ref") ?: baseSnapshot.dailyVerseRef,
+                            verseStreakDays = c.readIntColumn("verse_streak_days", baseSnapshot.verseStreakDays),
+                            marketPendingCount = c.readIntColumn("market_pending_count", 0),
+                            marketEstimatedTotal = c.readDoubleColumn("market_estimated_total") ?: 0.0,
                             marketTopItems = topItemsList,
-                            timeClockStatus = getString("time_clock_status") ?: "Conectado",
-                            timeClockWorkedMinutes = getInt("time_clock_worked_minutes", 0),
-                            timeClockTargetMinutes = getInt("time_clock_target_minutes", 480),
-                            timeClockNextPunchHint = getString("time_clock_next_punch_hint"),
-                            financeBalance = getDouble("finance_balance", 0.0),
-                            financeVrBalance = getDouble("finance_vr_balance", 0.0),
-                            isFinanceMasked = getBoolean("is_finance_masked", false),
-                            nextMedicationName = getString("next_medication_name"),
-                            nextMedicationTime = getString("next_medication_time"),
-                            waterIntakeMl = getInt("water_intake_ml", 0),
-                            waterTargetMl = getInt("water_target_ml", 2000),
-                            weightKg = getString("weight_kg")?.toDoubleOrNull(),
-                            transitAnomalyAlert = getString("transit_anomaly_alert"),
-                            activeFocusName = getString("active_focus_name"),
-                            focusRemainingSeconds = getInt("focus_remaining_seconds", 0),
-                            themeMode = getString("theme_mode")
+                            timeClockStatus = c.readStringColumn("time_clock_status") ?: "Conectado",
+                            timeClockWorkedMinutes = c.readIntColumn("time_clock_worked_minutes", 0),
+                            timeClockTargetMinutes = c.readIntColumn("time_clock_target_minutes", 480),
+                            timeClockNextPunchHint = c.readStringColumn("time_clock_next_punch_hint"),
+                            financeBalance = snapBal ?: baseSnapshot.financeBalance,
+                            financeVrBalance = snapVr ?: baseSnapshot.financeVrBalance,
+                            isFinanceMasked = effectiveMasked,
+                            nextMedicationName = c.readStringColumn("next_medication_name"),
+                            nextMedicationTime = c.readStringColumn("next_medication_time"),
+                            waterIntakeMl = c.readIntColumn("water_intake_ml", 0),
+                            waterTargetMl = c.readIntColumn("water_target_ml", 2000),
+                            weightKg = c.readDoubleColumn("weight_kg"),
+                            transitAnomalyAlert = c.readStringColumn("transit_anomaly_alert"),
+                            activeFocusName = c.readStringColumn("active_focus_name"),
+                            focusRemainingSeconds = c.readIntColumn("focus_remaining_seconds", 0),
+                            themeMode = c.readStringColumn("theme_mode")
                         )
                         _snapshot.value = newSnapshot
                         Log.d(TAG, "Snapshot do Tessera Core sincronizado com sucesso!")
                     } else {
-                        Log.w(TAG, "Cursor do ContentProvider do Tessera Core retornou sem linhas.")
+                        val (fbBal, fbVr, fbMasked) = queryFinanceFallback(ctx)
+                        if (fbBal != null || fbVr != null) {
+                            val effectiveMasked = _isLocalFinanceMasked.value ?: fbMasked ?: baseSnapshot.isFinanceMasked
+                            _snapshot.value = baseSnapshot.copy(
+                                isInstalled = true,
+                                hasSyncedData = true,
+                                hasFinanceData = true,
+                                syncStatus = EcosystemSyncStatus.SYNCED,
+                                syncError = null,
+                                lastSyncedAtMs = System.currentTimeMillis(),
+                                financeBalance = fbBal ?: baseSnapshot.financeBalance,
+                                financeVrBalance = fbVr ?: baseSnapshot.financeVrBalance,
+                                isFinanceMasked = effectiveMasked
+                            )
+                        } else {
+                            Log.w(TAG, "Cursor do ContentProvider do Tessera Core retornou sem linhas.")
+                            _snapshot.value = baseSnapshot.copy(
+                                isInstalled = true,
+                                syncStatus = EcosystemSyncStatus.EMPTY,
+                                syncError = "Abra o Tessera Core para sincronizar dados"
+                            )
+                        }
                     }
                 }
             } catch (e: SecurityException) {
                 Log.e(TAG, "Sem permissão para consultar ContentProvider do Tessera Core: ${e.message}", e)
+                _snapshot.value = baseSnapshot.copy(
+                    isInstalled = true,
+                    syncStatus = EcosystemSyncStatus.PERMISSION_DENIED,
+                    syncError = "Permissão negada (verifique assinatura do Core)"
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Erro ao atualizar snapshot do Tessera Core: ${e.message}", e)
+                _snapshot.value = baseSnapshot.copy(
+                    isInstalled = true,
+                    syncStatus = EcosystemSyncStatus.ERROR,
+                    syncError = e.message?.takeIf { it.isNotBlank() } ?: "Falha ao sincronizar com o Core"
+                )
+            } finally {
+                completed.set(true)
+                watchdogJob.cancel()
             }
         }
     }
@@ -300,6 +528,7 @@ object TesseraCoreBridgeClient {
             val success = res?.getBoolean(TesseraBridgeContract.EXTRA_SUCCESS, false) ?: false
             val isMasked = res?.getBoolean("is_finance_masked", false) ?: false
             if (success) {
+                _isLocalFinanceMasked.value = isMasked
                 val current = _snapshot.value
                 if (current != null) {
                     _snapshot.value = current.copy(isFinanceMasked = isMasked)

@@ -805,6 +805,9 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val hasAccess = TesseraMediaService.isNotificationAccessGranted(context)
             _uiState.update { it.copy(hasNotificationAccess = hasAccess) }
+            if (hasAccess) {
+                TesseraMediaService.ensureConnectedAndRefresh(context)
+            }
         }
     }
 
