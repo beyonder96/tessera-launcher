@@ -246,6 +246,17 @@ object TesseraCoreBridgeClient {
                 )
                 return@launch
             }
+            val sigCheck = runCatching {
+                ctx.packageManager.checkSignatures(ctx.packageName, TesseraBridgeContract.CORE_PACKAGE)
+            }.getOrDefault(android.content.pm.PackageManager.SIGNATURE_MATCH)
+            if (sigCheck != android.content.pm.PackageManager.SIGNATURE_MATCH) {
+                _snapshot.value = baseSnapshot.copy(
+                    isInstalled = true,
+                    syncStatus = EcosystemSyncStatus.PERMISSION_DENIED,
+                    syncError = "Assinatura diferente entre Launcher e Tessera Core"
+                )
+                return@launch
+            }
 
             val completed = java.util.concurrent.atomic.AtomicBoolean(false)
             val watchdogJob = scope.launch {

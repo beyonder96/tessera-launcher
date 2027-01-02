@@ -27,6 +27,7 @@
         android:name="com.tessera.permission.ECOSYSTEM_BRIDGE"
         android:protectionLevel="signature" />
     <uses-permission android:name="com.tessera.permission.ECOSYSTEM_BRIDGE" />
+    <uses-permission android:name="com.aistudio.tessera.xtrkna.permission.READ_BRIDGE" />
 
     <queries>
         <package android:name="com.aistudio.tessera.xtrkna" />
