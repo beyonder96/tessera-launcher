@@ -10,6 +10,7 @@ object TesseraBridgeContract {
     const val CORE_PACKAGE = "com.aistudio.tessera.xtrkna"
     const val AUTHORITY = "com.aistudio.tessera.xtrkna.bridge"
     const val PERMISSION = "com.tessera.permission.ECOSYSTEM_BRIDGE"
+    const val CORE_READ_PERMISSION = "com.aistudio.tessera.xtrkna.permission.READ_BRIDGE"
 
     val BASE_CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
     val SNAPSHOT_URI: Uri = Uri.parse("content://$AUTHORITY/snapshot")
